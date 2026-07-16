@@ -1,5 +1,6 @@
 import type { BlobDto } from '@git-web/common'
 import { isImageExtension } from '@git-web/common'
+import { buildBlobRawUrl } from '../api/blob-raw-url.js'
 import type { HighlightedLines, Highlighter } from '../diff/highlighter/types.js'
 import { renderMarkdown } from '../markdown/render.js'
 
@@ -20,15 +21,6 @@ export type BlobContentState =
   | { readonly kind: 'not-found' }
   | { readonly kind: 'error'; readonly message: string }
 
-function buildImageRawUrl(path: string, rev: string | null): string {
-  const params = new URLSearchParams()
-  params.set('path', path)
-  if (rev !== null) {
-    params.set('rev', rev)
-  }
-  return `/api/blob/raw?${params.toString()}`
-}
-
 function extractFileName(path: string): string {
   const idx = path.lastIndexOf('/')
   return idx >= 0 ? path.substring(idx + 1) : path
@@ -42,6 +34,7 @@ function extractFileName(path: string): string {
  * @param rev      リビジョン (worktree の場合は null)
  * @param highlighter  シンタックスハイライター
  * @param isCancelled  呼び出し元の世代チェック。true を返したら中断する
+ * @param opts     追加コンテキスト。wt は対象 worktree 名 (default worktree の場合は null)
  */
 export async function resolveBlobContent(
   blob: BlobDto,
@@ -49,9 +42,12 @@ export async function resolveBlobContent(
   rev: string | null,
   highlighter: Highlighter,
   isCancelled: () => boolean,
+  opts?: { readonly wt: string | null },
 ): Promise<BlobContentState | null> {
+  const wt = opts?.wt ?? null
+
   if (isImageExtension(path)) {
-    return { kind: 'image', rawUrl: buildImageRawUrl(path, rev) }
+    return { kind: 'image', rawUrl: buildBlobRawUrl(path, { rev, wt }) }
   }
 
   if (blob.binary) {
@@ -75,7 +71,11 @@ export async function resolveBlobContent(
   const fileName = extractFileName(path).toLowerCase()
   if (fileName.endsWith('.md') || fileName.endsWith('.markdown')) {
     try {
-      renderedMarkdown = await renderMarkdown(blob.content, 'blob-mermaid')
+      renderedMarkdown = await renderMarkdown(blob.content, 'blob-mermaid', {
+        mdPath: path,
+        rev,
+        wt,
+      })
     } catch {
       // レンダリング失敗はソース表示にフォールバック
     }

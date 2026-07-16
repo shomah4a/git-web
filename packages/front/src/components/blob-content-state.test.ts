@@ -106,3 +106,50 @@ describe('resolveBlobContent — 画像判定', () => {
     expect(result).toBeNull()
   })
 })
+
+describe('resolveBlobContent — worktree コンテキスト', () => {
+  it('named worktree の画像は wt をクエリに付与した rawUrl になる', async () => {
+    const blob = makeBlob({ path: 'icon.svg', content: '<svg/>', binary: false, rev: null })
+    const result = await resolveBlobContent(blob, 'icon.svg', null, highlighter, notCancelled, {
+      wt: 'feature-x',
+    })
+    expect(result?.kind).toBe('image')
+    if (result?.kind === 'image') {
+      expect(result.rawUrl).toBe('/api/blob/raw?path=icon.svg&wt=feature-x')
+    }
+  })
+})
+
+describe('resolveBlobContent — Markdown 内画像の書き換え', () => {
+  it('md 内の相対パス画像が /api/blob/raw への URL に書き換わる', async () => {
+    const blob = makeBlob({
+      path: 'docs/README.md',
+      content: '![alt](./img/a.png)',
+      binary: false,
+    })
+    const result = await resolveBlobContent(
+      blob,
+      'docs/README.md',
+      'HEAD',
+      highlighter,
+      notCancelled,
+    )
+    expect(result?.kind).toBe('success')
+    if (result?.kind === 'success') {
+      expect(result.renderedMarkdown).toContain(
+        '/api/blob/raw?path=docs%2Fimg%2Fa.png&amp;rev=HEAD',
+      )
+    }
+  })
+
+  it('worktree の md 内画像は wt をクエリに付与した URL に書き換わる', async () => {
+    const blob = makeBlob({ path: 'README.md', content: '![alt](a.png)', binary: false, rev: null })
+    const result = await resolveBlobContent(blob, 'README.md', null, highlighter, notCancelled, {
+      wt: 'feature-x',
+    })
+    expect(result?.kind).toBe('success')
+    if (result?.kind === 'success') {
+      expect(result.renderedMarkdown).toContain('/api/blob/raw?path=a.png&amp;wt=feature-x')
+    }
+  })
+})

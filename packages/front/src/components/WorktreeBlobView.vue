@@ -112,6 +112,7 @@ async function loadBlob(path: string, wt: string | null): Promise<void> {
       null,
       highlighter,
       () => isUnmounted || gen !== generation,
+      { wt },
     )
     if (resolved !== null) {
       state.value = resolved
