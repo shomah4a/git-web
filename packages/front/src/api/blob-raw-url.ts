@@ -6,7 +6,7 @@
  */
 
 export type BlobRawUrlContext = {
-  /** リビジョン。null の場合は worktree (rev キーを付けない) */
+  /** リビジョン。null / 空文字の場合は worktree (rev キーを付けない) */
   readonly rev: string | null
   /** 対象 worktree 名 (ADR 0055)。null / 空文字の場合は default worktree */
   readonly wt: string | null
@@ -18,7 +18,7 @@ export type BlobRawUrlContext = {
 export function buildBlobRawUrl(path: string, context: BlobRawUrlContext): string {
   const params = new URLSearchParams()
   params.set('path', path)
-  if (context.rev !== null) {
+  if (context.rev !== null && context.rev !== '') {
     params.set('rev', context.rev)
   }
   if (context.wt !== null && context.wt !== '') {

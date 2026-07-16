@@ -18,6 +18,10 @@ describe('buildBlobRawUrl', () => {
     expect(buildBlobRawUrl('a.png', { rev: null, wt: null })).toBe('/api/blob/raw?path=a.png')
   })
 
+  it('rev が空文字の場合 rev キーを付けない', () => {
+    expect(buildBlobRawUrl('a.png', { rev: '', wt: null })).toBe('/api/blob/raw?path=a.png')
+  })
+
   it('wt をクエリに付与する', () => {
     expect(buildBlobRawUrl('a.png', { rev: null, wt: 'feature-x' })).toBe(
       '/api/blob/raw?path=a.png&wt=feature-x',

@@ -34,7 +34,13 @@ SPA の現在 URL 基準で解決するため、バックエンドに存在し�
 - `/foo.png` はリポジトリルート基準、それ以外は md ファイルのディレクトリ基準で解決する
 - marked は src を percent エンコードするため `decodeURIComponent` でデコードしてから
   解決する。デコード失敗時は null を返す
-- 相対 src の `?` / `#` 以降は分離して破棄する
+- 相対 src の `?` / `#` 以降は URL の意味論に従い分離して破棄する
+  - `#` を破棄するのは `![](a.png#gh-dark-mode-only)` のような GitHub 系の
+    フラグメント慣習、`?` を破棄するのは `?x=1` のようなキャッシュバスター慣習を
+    そのまま機能させるため。これらを破棄せずファイル名の一部として扱う仕様に
+    すると上記慣習の md が 404 になるため採用しない
+  - ファイル名に生の `#` / `?` を含むファイルは `%23` / `%3F` と percent
+    エンコード表記することで解決できる (decodeURIComponent 済みのため)
 - `.` `..` セグメントを正規化し、リポジトリルートを超える場合は null を返す
 
 ### 2. raw URL 構築は 1 関数に統一する
@@ -46,10 +52,14 @@ SPA の現在 URL 基準で解決するため、バックエンドに存在し�
 ### 3. `renderMarkdown` はコンテキストをオプションオブジェクトで受け取る
 
 `{ readonly mdPath: string; readonly rev: string | null; readonly wt: string | null }`
-を共有型 `MarkdownRenderContext` とし、`renderMarkdown` と `resolveBlobContent` の
-追加引数に用いる。`rev` と `wt` が共に `string | null` であり位置引数では取り違えが
-型チェックを素通りするため、オブジェクトに集約する。省略時は書き換えなし
-(= 従来動作) とする。
+を共有型 `MarkdownRenderContext` とし、`renderMarkdown` の追加引数に用いる。
+`rev` と `wt` が共に `string | null` であり位置引数では取り違えが型チェックを
+素通りするため、オブジェクトに集約する。省略時は書き換えなし (= 従来動作) とする。
+
+`resolveBlobContent` は path / rev を既に位置引数で受けているため、共有型を
+そのまま渡すと同じ情報を二重に受け取ることになる。不足している wt のみ
+`opts?: { readonly wt: string | null }` として追加し、`MarkdownRenderContext` は
+関数内部で組み立てる。
 
 ### 4. `<img src>` の書き換えは DOMPurify の隔離インスタンスのフックで行う
 
