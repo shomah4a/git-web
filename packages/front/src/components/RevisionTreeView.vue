@@ -174,7 +174,11 @@ async function loadReadme(
       name.toLowerCase().endsWith('.md') || name.toLowerCase().endsWith('.markdown')
     let html: string
     if (isMarkdown) {
-      html = await renderMarkdown(blob.content, 'readme-mermaid')
+      html = await renderMarkdown(blob.content, 'readme-mermaid', {
+        mdPath: readmeEntry.path,
+        rev,
+        wt: null,
+      })
     } else {
       // プレーンテキストは pre で表示
       const escaped = blob.content
