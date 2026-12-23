@@ -5,6 +5,8 @@ import type { Route } from './router.js'
 import {
   close,
   createApiServer,
+  isFetchSiteAllowed,
+  isFetchUsageAllowed,
   isHostAllowed,
   isOriginAllowed,
   isStateChangingMethod,
@@ -530,5 +532,95 @@ describe('listen関数', () => {
       // second は listen 失敗で close 不要だが、念のため握りつぶす
       second.close(() => {})
     }
+  })
+})
+
+describe('isFetchSiteAllowed', () => {
+  it.each([
+    ['same-origin', '/api/repo', true],
+    ['same-origin', '/', true],
+    ['none', '/api/repo', false],
+    ['none', '/', true],
+    ['none', '/assets/index.js', true],
+    ['same-site', '/api/repo', false],
+    ['same-site', '/', false],
+    ['cross-site', '/api/repo', false],
+    ['cross-site', '/', false],
+    ['unknown-value', '/', false],
+    [undefined, '/api/repo', true],
+    [undefined, '/', true],
+  ])('Sec-Fetch-Site が %s のとき %s の許可判定は %s になる', (site, pathname, expected) => {
+    expect(isFetchSiteAllowed(site, pathname)).toBe(expected)
+  })
+})
+
+describe('isFetchUsageAllowed', () => {
+  it.each([
+    ['empty', 'cors', '/api/worktree', true],
+    ['empty', 'cors', '/api/blob/raw', true],
+    ['empty', 'navigate', '/api/worktree', false],
+    ['empty', 'navigate', '/api/blob/raw', false],
+    ['image', 'no-cors', '/api/worktree', false],
+    ['image', 'no-cors', '/api/blob/raw', true],
+    ['document', 'navigate', '/api/reviews', false],
+    ['document', 'navigate', '/api/blob/raw', false],
+    ['iframe', 'navigate', '/api/blob/raw', false],
+    ['document', 'navigate', '/', true],
+    ['script', 'cors', '/assets/index.js', true],
+    [undefined, undefined, '/api/worktree', true],
+  ])(
+    'Sec-Fetch-Dest が %s で Sec-Fetch-Mode が %s のとき %s の許可判定は %s になる',
+    (dest, mode, pathname, expected) => {
+      expect(isFetchUsageAllowed({ dest, mode }, pathname)).toBe(expected)
+    },
+  )
+})
+
+describe('Sec-Fetch-Site と Sec-Fetch-Dest の検査', () => {
+  it('same-origin でも画像として読み込まれた API は 403 になる', async () => {
+    await start([
+      { method: 'GET', path: '/api/target', handler: () => ({ status: 200, body: 'ok' }) },
+    ])
+    const response = await fetch(`${baseUrl}/api/target`, {
+      headers: { 'sec-fetch-site': 'same-origin', 'sec-fetch-dest': 'image' },
+    })
+    expect(response.status).toBe(403)
+  })
+
+  it('cross-site の API リクエストは 403 になりハンドラを呼ばない', async () => {
+    const calls: string[] = []
+    await start([
+      {
+        method: 'GET',
+        path: '/api/target',
+        handler: (req) => {
+          calls.push(req.url)
+          return { status: 200, body: 'ok' }
+        },
+      },
+    ])
+
+    const rejected = await fetch(`${baseUrl}/api/target`, {
+      headers: { 'sec-fetch-site': 'cross-site' },
+    })
+    expect(rejected.status).toBe(403)
+    expect(calls).toEqual([])
+
+    const accepted = await fetch(`${baseUrl}/api/target`, {
+      headers: { 'sec-fetch-site': 'same-origin' },
+    })
+    expect(accepted.status).toBe(200)
+    expect(calls).toEqual(['/api/target'])
+  })
+
+  it('cross-site の画面遷移は fallback を呼ばずに 403 を返す', async () => {
+    await startWith({ routes: [], fallback: () => ({ status: 200, body: 'index' }) })
+
+    const rejected = await fetch(`${baseUrl}/`, { headers: { 'sec-fetch-site': 'cross-site' } })
+    expect(rejected.status).toBe(403)
+    expect(await rejected.text()).toContain('address bar')
+
+    const accepted = await fetch(`${baseUrl}/`, { headers: { 'sec-fetch-site': 'none' } })
+    expect(await accepted.text()).toBe('index')
   })
 })

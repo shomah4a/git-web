@@ -5,7 +5,7 @@
  * - GitWorktreeListClient から取得した WorktreeInfo を整形する
  * - bare / 解決不能 path を除外する
  * - worktree 識別子 `name` を realpath ベースの basename + 衝突回避で発行する
- * - main worktree / default worktree (= 起動時 cwd) のマークを付ける
+ * - main worktree / default worktree (= 対象リポジトリとして指定された worktree、ADR 0063) のマークを付ける
  *
  * 副作用 (fs.realpath) は引数で注入する。
  */
@@ -57,7 +57,7 @@ export type WorktreesListService = {
 /**
  * service の依存。
  *
- * @property defaultWorktreePath 起動時に realpath 解決済みの default worktree 絶対パス
+ * @property defaultWorktreePath realpath 解決済みの default worktree 絶対パス
  */
 export type WorktreesListServiceDeps = {
   readonly client: GitWorktreeListClient

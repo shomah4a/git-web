@@ -26,7 +26,7 @@ export class DomainError extends Error {
  *
  * - message 文字列は従来の互換性のため `not a git repository: ${cwd}`
  *   形式を維持する
- * - start() の事前チェックで投げられる。HTTP 経路で投げられることは現状なし
+ * - start() の事前チェックと、`repo` クエリの解決 (ADR 0063) で投げられる
  * - 元の git CLI エラーを cause に保持して原因の追跡を可能にする
  */
 export class NotAGitRepositoryError extends DomainError {
@@ -35,6 +35,23 @@ export class NotAGitRepositoryError extends DomainError {
   constructor(cwd: string, options?: { readonly cause?: unknown }) {
     super(`not a git repository: ${cwd}`, options)
     this.cwd = cwd
+  }
+}
+
+/**
+ * `repo` クエリ値の形式が不正であることを表す例外 (ADR 0063)。
+ *
+ * 絶対パスでない、制御文字を含む、長さ超過などの場合に投げられる。
+ * controller の error-mapper で 400 にマップされる。
+ */
+export class InvalidRepositoryPathError extends DomainError {
+  readonly input: string
+  readonly reason: string
+
+  constructor(input: string, reason: string) {
+    super(`invalid repository path: ${reason}`)
+    this.input = input
+    this.reason = reason
   }
 }
 

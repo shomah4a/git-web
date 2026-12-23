@@ -65,6 +65,9 @@ function binaryResponse(status: number, body: Uint8Array, contentType: string): 
     headers: {
       'content-type': contentType,
       'cache-control': 'no-store',
+      // SVG を直接開いたときに git-web のオリジンでスクリプトを動かさない (ADR 0063)
+      'content-security-policy': 'sandbox',
+      'x-content-type-options': 'nosniff',
     },
     body,
   }

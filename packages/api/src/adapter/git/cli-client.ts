@@ -127,10 +127,20 @@ export class CliGitClient
     return { commitHash, branch }
   }
 
+  /**
+   * 作業ツリーのルートの絶対パスを返す。
+   *
+   * `safe.bareRepository=explicit` は、リポジトリにファイルとして含まれる
+   * bare 形式のディレクトリを拒否するために必要 (ADR 0063)。指定しないと
+   * 1 つのリポジトリとして解決され、その設定に書かれたコマンドが後続の
+   * git 操作で実行される。
+   */
   async repoRoot(): Promise<string> {
-    const { stdout } = await execFileAsync('git', ['rev-parse', '--show-toplevel'], {
-      cwd: this.#cwd,
-    })
+    const { stdout } = await execFileAsync(
+      'git',
+      ['-c', 'safe.bareRepository=explicit', 'rev-parse', '--show-toplevel'],
+      { cwd: this.#cwd },
+    )
     return stdout.trim()
   }
 

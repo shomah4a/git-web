@@ -3,6 +3,7 @@ import {
   InvalidDiffPathError,
   InvalidDiffRangeError,
   InvalidRefsQueryError,
+  InvalidRepositoryPathError,
   InvalidRevisionError,
   NotAGitRepositoryError,
 } from '../domain/errors.js'
@@ -74,14 +75,25 @@ describe('mapDomainErrorToHttpResponse', () => {
     })
   })
 
-  it('NotAGitRepositoryError は 500 not_a_git_repository に変換される', () => {
+  it('InvalidRepositoryPathError は 400 invalid_repository_path に変換される', () => {
+    const response = mapDomainErrorToHttpResponse(new InvalidRepositoryPathError('a', 'empty path'))
+
+    if (response === null) throw new Error('expected non-null')
+    expect(response.status).toBe(400)
+    expect(parseJsonBody(response.body)).toEqual({
+      error: 'invalid_repository_path',
+      message: 'invalid repository path: empty path',
+    })
+  })
+
+  it('NotAGitRepositoryError は 404 not_a_git_repository に変換される', () => {
     const err = new NotAGitRepositoryError('/tmp/foo')
 
     const response = mapDomainErrorToHttpResponse(err)
 
     expect(response).not.toBeNull()
     if (response === null) throw new Error('expected non-null')
-    expect(response.status).toBe(500)
+    expect(response.status).toBe(404)
     expect(parseJsonBody(response.body)).toEqual({
       error: 'not_a_git_repository',
       message: 'not a git repository: /tmp/foo',

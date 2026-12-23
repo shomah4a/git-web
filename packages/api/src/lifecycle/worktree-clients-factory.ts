@@ -82,6 +82,13 @@ export function createWorktreeClientsFactory(
 }
 
 const GIT_ENV = { LC_ALL: 'C', LANG: 'C' } as const
+/**
+ * partial clone で不足しているオブジェクトの自動取得を止める (ADR 0063)。
+ *
+ * 自動取得はリポジトリの設定に書かれたコマンドを実行しうる。この経路は
+ * Markdown の `<img>` から任意のリポジトリを指定して呼び出せる。
+ */
+const NO_LAZY_FETCH_ENV = { GIT_NO_LAZY_FETCH: '1' } as const
 const CAT_FILE_MAX_BUFFER = 50 * 1024 * 1024
 
 function buildRawCatFile(
@@ -92,7 +99,7 @@ function buildRawCatFile(
     const spec = `${rev.raw}:${path}`
     try {
       const result = await execFile('git', ['-C', worktreePath, 'cat-file', 'blob', spec], {
-        env: { ...process.env, ...GIT_ENV },
+        env: { ...process.env, ...GIT_ENV, ...NO_LAZY_FETCH_ENV },
         maxBuffer: CAT_FILE_MAX_BUFFER,
         encoding: 'buffer',
       })

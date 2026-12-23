@@ -8,9 +8,7 @@
 import { realpath } from 'node:fs/promises'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
-import { CliGitClient } from './adapter/git/cli-client.js'
 import { mapDomainErrorToHttpResponse } from './controller/error-mapper.js'
-import { NotAGitRepositoryError } from './domain/errors.js'
 import { close, createApiServer, listen } from './http/server.js'
 import { createStaticHandler } from './http/static.js'
 import type { LaunchOptions, LaunchResult } from './lifecycle/launcher.js'
@@ -20,11 +18,14 @@ import {
   createNodeRegistryIO,
   resolveRegistryPaths,
 } from './lifecycle/registry-io-node.js'
-import { createRepositoryRoutes } from './lifecycle/repository-routes.js'
+import { createRepositoryHandlers } from './lifecycle/repository-handlers.js'
+import { resolveRepositoryRoot } from './lifecycle/repository-root.js'
+import { cacheRepositoryHandlers, createRepositoryRoutes } from './lifecycle/repository-routes.js'
 
 export type StartOptions = {
   /**
-   * 対象リポジトリのパス。未指定なら process.cwd() を使う。
+   * `repo` クエリを省略したリクエストが対象とするリポジトリのパス (ADR 0063)。
+   * 未指定なら process.cwd() を使う。
    */
   readonly cwd?: string
   /**
@@ -56,17 +57,16 @@ export type StartedServer = {
  * - staticDir が指定されていれば /api/* 以外はそのディレクトリから配信する
  */
 export async function start(options: StartOptions = {}): Promise<StartedServer> {
-  const cwd = options.cwd ?? process.cwd()
-  const git = new CliGitClient(cwd)
+  const repoRoot = await resolveRepositoryRoot(options.cwd ?? process.cwd())
+  const handlersFor = cacheRepositoryHandlers(createRepositoryHandlers)
+  // 起動時 fail-fast: 既定のリポジトリの handler を組み立てられないなら起動を止める
+  await handlersFor(repoRoot)
 
-  let repoRoot: string
-  try {
-    repoRoot = await git.repoRoot()
-  } catch (err) {
-    throw new NotAGitRepositoryError(cwd, { cause: err })
-  }
-
-  const routes = await createRepositoryRoutes(git, repoRoot)
+  const routes = createRepositoryRoutes({
+    resolveRoot: resolveRepositoryRoot,
+    handlersFor,
+    defaultRoot: repoRoot,
+  })
 
   const server = createApiServer({
     routes,
@@ -105,14 +105,7 @@ export function launch(options: LaunchOptions): Promise<LaunchResult> {
   return launchCore(
     {
       start,
-      resolveRepoRoot: async (cwd: string): Promise<string> => {
-        const git = new CliGitClient(cwd)
-        try {
-          return await git.repoRoot()
-        } catch (err) {
-          throw new NotAGitRepositoryError(cwd, { cause: err })
-        }
-      },
+      resolveRepoRoot: resolveRepositoryRoot,
       realpath: (path: string) => realpath(path),
       io: createNodeRegistryIO(logger),
       liveness: createNodeLivenessChecks(),

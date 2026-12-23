@@ -40,7 +40,7 @@ export type WorktreeListItemDto = {
   readonly isDetached: boolean
 
   /**
-   * git-web を起動した cwd と一致する worktree であれば true。
+   * 対象リポジトリとして指定された worktree であれば true (ADR 0063)。
    * 「現在選択中の worktree」ではなく「`wt` 未指定時のデフォルト」を意味する (ADR 0055)。
    */
   readonly isDefault: boolean

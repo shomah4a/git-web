@@ -30,7 +30,7 @@ monorepo (pnpm workspace) 3 パッケージ + ローカル pnpm ラッパー:
 ## 必要環境
 
 - Node.js 22 以上（corepack 同梱）
-- git CLI
+- git CLI 2.45 以上（これより古いと、リポジトリの設定に仕込まれたコマンドの実行を防ぐ仕組みの一部が働きません。ADR 0063 参照）
 - 動作確認環境: Linux / WSL2。macOS は未検証だが動くはず。Windows ネイティブは対象外。
 
 ## セットアップ
@@ -81,6 +81,14 @@ PORT=47906 ./bin/git-web
 ```
 
 稼働中のインスタンス情報は `$XDG_STATE_HOME/git-web/instances.json`（デフォルト `~/.local/state/git-web/instances.json`）に記録されます。
+
+### 接続の制限
+
+`127.0.0.1` だけで待ち受けます。加えて、ブラウザが送る `Sec-Fetch-Site` ヘッダを見て、git-web の画面以外を発信元とするリクエストを 403 で拒否します（ADR 0063 参照）。次の開き方をすると 403 になるので、`git web` を実行するか、画面の URL をアドレスバーに入力して開いてください。
+
+- 他のサイト上のリンクや iframe から開く
+- `/api/...` の URL をアドレスバーに直接入力する
+- git-web に表示された画像を別タブで開く
 
 ### `git web` として呼び出す
 

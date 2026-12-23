@@ -8,6 +8,10 @@
  * - ADR 0009: DNS rebinding 対策として Host ヘッダを検査し、
  *   127.0.0.1:<実際のポート> / localhost:<実際のポート> /
  *   [::1]:<実際のポート> 以外は 403 で拒否する
+ * - ADR 0063: Sec-Fetch-Site ヘッダを検査し、他サイトのページを発信元とする
+ *   リクエストを 403 で拒否する。git の実行を伴う GET も対象に含める。
+ *   Sec-Fetch-Dest / Sec-Fetch-Mode ヘッダも検査し、画面に描画された Markdown などが
+ *   画像やフォームとして API を呼ぶことも拒否する
  * - ADR 0059: 状態変更系メソッド (POST 等) のみ Origin ヘッダを検査し
  *   (CSRF 対策)、自オリジン以外および欠落は 403 (fail-closed)。さらに
  *   状態変更系のみ body を上限付きで読み取り、超過は 413 で拒否する。
@@ -42,6 +46,15 @@ export type ErrorMapper = (err: unknown) => HttpResponse | null
  * レビューコメントはテキストのため十分大きい固定値で足りる。超過は 413。
  */
 const MAX_BODY_BYTES = 1 * 1024 * 1024
+
+/**
+ * `<img>` での読み込みを許可する API のパス (ADR 0063)。
+ */
+const IMAGE_API_PATHS: ReadonlySet<string> = new Set(['/api/blob/raw'])
+
+const FORBIDDEN_FETCH_MESSAGE =
+  'forbidden: this request did not come from git-web itself. ' +
+  'Open the git-web page from the address bar or by running "git web".'
 
 export type CreateApiServerOptions = {
   readonly routes: ReadonlyArray<Route>
@@ -88,8 +101,21 @@ async function handleRequest(
   // URL の正規化は 1 回だけ。dispatch にも pathname を渡して再パースを避ける
   const pathname = extractPathname(url)
 
+  // ADR 0063: 他サイトのページを発信元とするリクエストの拒否
+  if (
+    !isFetchSiteAllowed(req.headers['sec-fetch-site'], pathname) ||
+    !isFetchUsageAllowed(
+      { dest: req.headers['sec-fetch-dest'], mode: req.headers['sec-fetch-mode'] },
+      pathname,
+    )
+  ) {
+    res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' })
+    res.end(FORBIDDEN_FETCH_MESSAGE)
+    return
+  }
+
   let handler = dispatch(options.routes, { method, url, pathname })
-  if (handler === null && !pathname.startsWith('/api/') && options.fallback !== undefined) {
+  if (handler === null && !isApiPath(pathname) && options.fallback !== undefined) {
     handler = options.fallback
   }
 
@@ -177,6 +203,61 @@ export function isHostAllowed(
     hostHeader === `localhost:${port}` ||
     hostHeader === `[::1]:${port}`
   )
+}
+
+function isApiPath(pathname: string): boolean {
+  return pathname.startsWith('/api/')
+}
+
+/**
+ * Sec-Fetch-Site ヘッダの値から、リクエストの発信元を許可するかを判定する
+ * 純粋関数 (ADR 0063)。
+ *
+ * - same-origin: git-web の画面が発信元。常に許可する
+ * - none: アドレスバー、ブックマーク、CLI からの起動。画面のみ許可する
+ * - cross-site / same-site: 他サイトのページが発信元。拒否する
+ *   (ポート違いの localhost は same-site になる)
+ * - ヘッダなし: curl や CLI など。許可する
+ */
+export function isFetchSiteAllowed(
+  secFetchSite: string | ReadonlyArray<string> | undefined,
+  pathname: string,
+): boolean {
+  if (secFetchSite === undefined || secFetchSite === 'same-origin') {
+    return true
+  }
+  return secFetchSite === 'none' && !isApiPath(pathname)
+}
+
+type FetchMetadataHeader = string | ReadonlyArray<string> | undefined
+
+/**
+ * Sec-Fetch-Dest / Sec-Fetch-Mode ヘッダの値から、API の呼び出し方を許可するかを判定する
+ * 純粋関数 (ADR 0063)。
+ *
+ * 閲覧中のリポジトリの Markdown に書かれた `<img>` やフォームは git-web の
+ * 画面が発信元になり、Sec-Fetch-Site では区別できない。
+ *
+ * - empty: スクリプトからの fetch。許可する。ただし `<a download>` のクリックも
+ *   仕様上 empty になるため、mode が navigate のものは拒否する
+ * - image: 画像を返す API のみ許可する
+ * - それ以外 (document など): 拒否する
+ * - ヘッダなし: curl や CLI など。許可する
+ */
+export function isFetchUsageAllowed(
+  headers: { readonly dest: FetchMetadataHeader; readonly mode: FetchMetadataHeader },
+  pathname: string,
+): boolean {
+  if (!isApiPath(pathname)) {
+    return true
+  }
+  if (headers.mode === 'navigate') {
+    return false
+  }
+  if (headers.dest === undefined || headers.dest === 'empty') {
+    return true
+  }
+  return headers.dest === 'image' && IMAGE_API_PATHS.has(pathname)
 }
 
 /**
