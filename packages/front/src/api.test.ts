@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fetchRepoInfo } from './api.js'
 
+const TARGET = { repo: null }
+
 beforeEach(() => {
   vi.restoreAllMocks()
 })
@@ -30,7 +32,7 @@ describe('fetchRepoInfo', () => {
       ),
     )
 
-    const result = await fetchRepoInfo()
+    const result = await fetchRepoInfo(TARGET)
 
     expect(result).toEqual({
       name: 'repo',
@@ -45,7 +47,7 @@ describe('fetchRepoInfo', () => {
       vi.fn(() => Promise.resolve(new Response('nope', { status: 500 }))),
     )
 
-    await expect(fetchRepoInfo()).rejects.toThrow('HTTP 500')
+    await expect(fetchRepoInfo(TARGET)).rejects.toThrow('HTTP 500')
   })
 
   it('レスポンスにnameが欠けている場合は例外を投げる', async () => {
@@ -61,7 +63,7 @@ describe('fetchRepoInfo', () => {
       ),
     )
 
-    await expect(fetchRepoInfo()).rejects.toThrow('unexpected body shape')
+    await expect(fetchRepoInfo(TARGET)).rejects.toThrow('unexpected body shape')
   })
 
   it('レスポンスにcwdが欠けている場合は例外を投げる', async () => {
@@ -77,7 +79,7 @@ describe('fetchRepoInfo', () => {
       ),
     )
 
-    await expect(fetchRepoInfo()).rejects.toThrow('unexpected body shape')
+    await expect(fetchRepoInfo(TARGET)).rejects.toThrow('unexpected body shape')
   })
 
   it('レスポンスのheadがオブジェクトでない場合は例外を投げる', async () => {
@@ -93,7 +95,7 @@ describe('fetchRepoInfo', () => {
       ),
     )
 
-    await expect(fetchRepoInfo()).rejects.toThrow('unexpected body shape')
+    await expect(fetchRepoInfo(TARGET)).rejects.toThrow('unexpected body shape')
   })
 
   it('レスポンスのhead.commitHashが欠けている場合は例外を投げる', async () => {
@@ -109,6 +111,6 @@ describe('fetchRepoInfo', () => {
       ),
     )
 
-    await expect(fetchRepoInfo()).rejects.toThrow('unexpected body shape')
+    await expect(fetchRepoInfo(TARGET)).rejects.toThrow('unexpected body shape')
   })
 })

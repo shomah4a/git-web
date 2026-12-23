@@ -3,6 +3,7 @@ import { isImageExtension } from '@git-web/common'
 import { buildBlobRawUrl } from '../api/blob-raw-url.js'
 import type { HighlightedLines, Highlighter } from '../diff/highlighter/types.js'
 import { renderMarkdown } from '../markdown/render.js'
+import type { RepositoryTarget } from '../repository-target.js'
 
 export type BlobContentState =
   | { readonly kind: 'loading' }
@@ -29,6 +30,7 @@ function extractFileName(path: string): string {
 /**
  * BlobDto を BlobContentState に変換する。
  *
+ * @param target   閲覧対象リポジトリ
  * @param blob     取得済みの blob データ
  * @param path     ファイルパス
  * @param rev      リビジョン (worktree の場合は null)
@@ -37,6 +39,7 @@ function extractFileName(path: string): string {
  * @param opts     追加コンテキスト。wt は対象 worktree 名 (default worktree の場合は null)
  */
 export async function resolveBlobContent(
+  target: RepositoryTarget,
   blob: BlobDto,
   path: string,
   rev: string | null,
@@ -47,7 +50,7 @@ export async function resolveBlobContent(
   const wt = opts?.wt ?? null
 
   if (isImageExtension(path)) {
-    return { kind: 'image', rawUrl: buildBlobRawUrl(path, { rev, wt }) }
+    return { kind: 'image', rawUrl: buildBlobRawUrl(path, { ...target, rev, wt }) }
   }
 
   if (blob.binary) {
@@ -72,6 +75,7 @@ export async function resolveBlobContent(
   if (fileName.endsWith('.md') || fileName.endsWith('.markdown')) {
     try {
       renderedMarkdown = await renderMarkdown(blob.content, 'blob-mermaid', {
+        ...target,
         mdPath: path,
         rev,
         wt,

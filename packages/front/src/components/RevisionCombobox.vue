@@ -17,11 +17,14 @@ import type { RefListDto } from '@git-web/common'
 import { computed, onBeforeUnmount, ref, useId, watch } from 'vue'
 import { fetchRefs } from '../api/refs.js'
 import { WORKTREE_SENTINEL } from '../url-state.js'
+import type { RepositoryTarget } from '../repository-target.js'
 
 const props = withDefaults(
   defineProps<{
     modelValue: string
     initialRefs: RefListDto | null
+    /** 候補を検索するリポジトリ */
+    target: RepositoryTarget
     allowWorktree: boolean
     placeholder?: string
     hasError?: boolean
@@ -166,7 +169,7 @@ function scheduleFetch(q: string): void {
 async function runFetch(q: string): Promise<void> {
   const myGen = ++lastIssuedGen
   try {
-    const result = await fetchRefs(q)
+    const result = await fetchRefs(props.target, q)
     if (isUnmounted) return
     if (myGen !== lastIssuedGen) return
     refs.value = result

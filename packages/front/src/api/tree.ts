@@ -1,4 +1,6 @@
 import type { TreeEntryDto, TreeResponseDto } from '@git-web/common'
+import type { RepositoryTarget } from '../repository-target.js'
+import { buildApiUrl } from './build-api-url.js'
 
 /**
  * tree API 呼び出しのクライアント層 (ADR 0022)。
@@ -14,10 +16,11 @@ import type { TreeEntryDto, TreeResponseDto } from '@git-web/common'
  * @param path ディレクトリパス。空文字の場合はルート (path キーを付けない)
  */
 export async function fetchTree(
+  target: RepositoryTarget,
   rev: string | null,
   path: string,
 ): Promise<ReadonlyArray<TreeEntryDto>> {
-  const url = buildUrl(rev, path)
+  const url = buildApiUrl(target, '/api/tree', { rev, path: path === '' ? null : path })
   const response = await fetch(url)
   if (!response.ok) {
     throw new Error(`/api/tree returned HTTP ${response.status.toString()}`)
@@ -27,18 +30,6 @@ export async function fetchTree(
     throw new Error('/api/tree returned unexpected body shape')
   }
   return data.entries
-}
-
-function buildUrl(rev: string | null, path: string): string {
-  const params = new URLSearchParams()
-  if (rev !== null) {
-    params.set('rev', rev)
-  }
-  if (path !== '') {
-    params.set('path', path)
-  }
-  const query = params.toString()
-  return query === '' ? '/api/tree' : `/api/tree?${query}`
 }
 
 // ---------- 型ガード ----------

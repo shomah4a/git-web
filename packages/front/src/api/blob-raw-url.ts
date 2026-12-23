@@ -5,7 +5,10 @@
  * URL 構築ロジックの二重化を防ぐため 1 関数に統一する。
  */
 
-export type BlobRawUrlContext = {
+import type { RepositoryTarget } from '../repository-target.js'
+import { buildApiUrl } from './build-api-url.js'
+
+export type BlobRawUrlContext = RepositoryTarget & {
   /** リビジョン。null / 空文字の場合は worktree (rev キーを付けない) */
   readonly rev: string | null
   /** 対象 worktree 名 (ADR 0055)。null / 空文字の場合は default worktree */
@@ -16,13 +19,9 @@ export type BlobRawUrlContext = {
  * GET /api/blob/raw?path=<path>&rev=<rev>&wt=<wt> の URL を組み立てる。
  */
 export function buildBlobRawUrl(path: string, context: BlobRawUrlContext): string {
-  const params = new URLSearchParams()
-  params.set('path', path)
-  if (context.rev !== null && context.rev !== '') {
-    params.set('rev', context.rev)
-  }
-  if (context.wt !== null && context.wt !== '') {
-    params.set('wt', context.wt)
-  }
-  return `/api/blob/raw?${params.toString()}`
+  return buildApiUrl(context, '/api/blob/raw', {
+    path,
+    rev: context.rev === '' ? null : context.rev,
+    wt: context.wt === '' ? null : context.wt,
+  })
 }

@@ -20,9 +20,11 @@ import { resolveBlobContent } from './blob-content-state.js'
 import HistoryIcon from './HistoryIcon.vue'
 import { buildHistoryUrl } from './history-url.js'
 import { useChromeless } from './use-chromeless.js'
+import { useRepositoryTarget, withRepository } from '../repository-target.js'
 
 const route = useRoute()
 const router = useRouter()
+const target = useRepositoryTarget()
 const highlighter = inject(highlighterKey, () => createNoOpHighlighter(), true)
 const { isChromeless, toggleChromeless } = useChromeless()
 
@@ -72,7 +74,7 @@ async function loadBlob(rev: string, path: string): Promise<void> {
   state.value = { kind: 'loading' }
 
   try {
-    const blob = await fetchBlob(path, rev)
+    const blob = await fetchBlob(target, path, rev)
     if (isUnmounted || gen !== generation) return
 
     if (blob === null) {
@@ -81,6 +83,7 @@ async function loadBlob(rev: string, path: string): Promise<void> {
     }
 
     const resolved = await resolveBlobContent(
+      target,
       blob,
       path,
       rev,
@@ -102,10 +105,10 @@ async function loadBlob(rev: string, path: string): Promise<void> {
 function navigateToTree(path: string): void {
   void router.push({
     path: '/tree',
-    query: {
+    query: withRepository(target, {
       rev: currentRev.value,
       ...(path !== '' ? { path } : {}),
-    },
+    }),
   })
 }
 
@@ -146,7 +149,7 @@ onBeforeUnmount(() => {
       <router-link
         v-if="currentPath !== ''"
         class="toolbar-button"
-        :to="buildHistoryUrl(currentRev, currentPath)"
+        :to="buildHistoryUrl(target, currentRev, currentPath)"
         title="このファイルの履歴を表示"
       >
         <HistoryIcon />

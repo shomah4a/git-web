@@ -1,4 +1,6 @@
 import type { BlobDto } from '@git-web/common'
+import type { RepositoryTarget } from '../repository-target.js'
+import { buildApiUrl } from './build-api-url.js'
 
 /**
  * blob API 呼び出しのクライアント層 (ADR 0016 / ADR 0017)。
@@ -21,11 +23,12 @@ import type { BlobDto } from '@git-web/common'
  * @returns 成功時は BlobDto、404 の場合は null
  */
 export async function fetchBlob(
+  target: RepositoryTarget,
   path: string,
   rev: string | null,
   wt: string | null = null,
 ): Promise<BlobDto | null> {
-  const url = buildUrl(path, rev, wt)
+  const url = buildApiUrl(target, '/api/blob', { path, rev, wt: wt === '' ? null : wt })
   const response = await fetch(url)
   if (response.status === 404) {
     return null
@@ -38,18 +41,6 @@ export async function fetchBlob(
     throw new Error('/api/blob returned unexpected body shape')
   }
   return data
-}
-
-function buildUrl(path: string, rev: string | null, wt: string | null): string {
-  const params = new URLSearchParams()
-  params.set('path', path)
-  if (rev !== null) {
-    params.set('rev', rev)
-  }
-  if (wt !== null && wt !== '') {
-    params.set('wt', wt)
-  }
-  return `/api/blob?${params.toString()}`
 }
 
 // ---------- 型ガード ----------

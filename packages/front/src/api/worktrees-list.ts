@@ -1,4 +1,6 @@
 import type { WorktreeListItemDto, WorktreesListResponseDto } from '@git-web/common'
+import type { RepositoryTarget } from '../repository-target.js'
+import { buildApiUrl } from './build-api-url.js'
 
 /**
  * worktrees-list API 呼び出しのクライアント層 (ADR 0055)。
@@ -10,8 +12,10 @@ import type { WorktreeListItemDto, WorktreesListResponseDto } from '@git-web/com
 /**
  * GET /api/worktrees を呼んで worktree 一覧を取得する。
  */
-export async function fetchWorktreesList(): Promise<ReadonlyArray<WorktreeListItemDto>> {
-  const response = await fetch('/api/worktrees')
+export async function fetchWorktreesList(
+  target: RepositoryTarget,
+): Promise<ReadonlyArray<WorktreeListItemDto>> {
+  const response = await fetch(buildApiUrl(target, '/api/worktrees'))
   if (!response.ok) {
     throw new Error(`/api/worktrees returned HTTP ${response.status.toString()}`)
   }

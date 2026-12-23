@@ -24,9 +24,11 @@ import { formatMode, formatSize } from '../format/entry.js'
 import HistoryLinkCell from './HistoryLinkCell.vue'
 import { buildHistoryUrl } from './history-url.js'
 import RevisionCombobox from './RevisionCombobox.vue'
+import { useRepositoryTarget, withRepository } from '../repository-target.js'
 
 const route = useRoute()
 const router = useRouter()
+const target = useRepositoryTarget()
 
 function readRevFromRoute(): string {
   const raw = route.query.rev
@@ -106,7 +108,7 @@ async function loadTree(rev: string, path: string): Promise<void> {
   readmeState.value = { kind: 'none' }
   lastCommitByName.value = new Map()
   try {
-    const result = await fetchTree(rev, path)
+    const result = await fetchTree(target, rev, path)
     if (isUnmounted || gen !== generation) return
     entries.value = result
     // README 検出・取得 (世代チェック付き)
@@ -132,7 +134,7 @@ async function loadTree(rev: string, path: string): Promise<void> {
  */
 async function loadTreeCommits(gen: number, rev: string, path: string): Promise<void> {
   try {
-    const result = await fetchTreeCommits(rev, path)
+    const result = await fetchTreeCommits(target, rev, path)
     if (isUnmounted || gen !== generation) return
     const map = new Map<string, LastCommitDto>()
     for (const entry of result) {
@@ -163,7 +165,7 @@ async function loadReadme(
 
   readmeState.value = { kind: 'loading' }
   try {
-    const blob = await fetchBlob(readmeEntry.path, rev)
+    const blob = await fetchBlob(target, readmeEntry.path, rev)
     if (isUnmounted || gen !== generation) return
     if (blob === null || blob.binary) {
       readmeState.value = { kind: 'none' }
@@ -175,6 +177,7 @@ async function loadReadme(
     let html: string
     if (isMarkdown) {
       html = await renderMarkdown(blob.content, 'readme-mermaid', {
+        ...target,
         mdPath: readmeEntry.path,
         rev,
         wt: null,
@@ -214,7 +217,7 @@ function syncUrl(): void {
   if (currentPath.value !== '') {
     query.path = currentPath.value
   }
-  void router.push({ query })
+  void router.push({ query: withRepository(target, query) })
 }
 
 function navigateToDir(path: string): void {
@@ -226,10 +229,7 @@ function navigateToDir(path: string): void {
 function navigateToBlob(path: string): void {
   void router.push({
     path: '/blob',
-    query: {
-      rev: currentRev.value,
-      path,
-    },
+    query: withRepository(target, { rev: currentRev.value, path }),
   })
 }
 
@@ -263,7 +263,7 @@ watch(
 
 onMounted(() => {
   void loadTree(currentRev.value, currentPath.value)
-  fetchRefs('')
+  fetchRefs(target, '')
     .then((result) => {
       if (isUnmounted) return
       initialRefs.value = result
@@ -293,6 +293,7 @@ onBeforeUnmount(() => {
       <div class="page-header-content">
         <div class="tree-controls">
           <RevisionCombobox
+            :target="target"
             :model-value="currentRev"
             :initial-refs="initialRefs"
             :allow-worktree="false"
@@ -353,7 +354,7 @@ onBeforeUnmount(() => {
           <td class="col-commit-msg" :title="lastCommitByName.get(entry.name)?.subject ?? ''">
             <HistoryLinkCell
               v-if="lastCommitByName.get(entry.name)"
-              :to="buildHistoryUrl(currentRev, entry.path)"
+              :to="buildHistoryUrl(target, currentRev, entry.path)"
             >
               {{ lastCommitByName.get(entry.name)?.subject }}
             </HistoryLinkCell>
@@ -364,7 +365,7 @@ onBeforeUnmount(() => {
           <td class="col-commit-date">
             <HistoryLinkCell
               v-if="lastCommitByName.get(entry.name)"
-              :to="buildHistoryUrl(currentRev, entry.path)"
+              :to="buildHistoryUrl(target, currentRev, entry.path)"
             >
               {{ formatYmd(lastCommitByName.get(entry.name)!.date) }}
             </HistoryLinkCell>

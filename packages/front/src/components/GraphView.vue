@@ -11,6 +11,7 @@
 
 import type { CommitDto, RefListDto } from '@git-web/common'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import type { RouteLocationRaw } from 'vue-router'
 import { useRoute, useRouter } from 'vue-router'
 import { fetchCommits } from '../api/commits.js'
 import { fetchRefs } from '../api/refs.js'
@@ -20,11 +21,13 @@ import { useGraphSimulation } from '../graph/use-graph-simulation.js'
 import type { SimNode } from '../graph/use-graph-simulation.js'
 import { useGraphViewport } from '../graph/use-graph-viewport.js'
 import RevisionCombobox from './RevisionCombobox.vue'
+import { useRepositoryTarget, withRepository } from '../repository-target.js'
 
 const PAGE_SIZE = 20
 
 const route = useRoute()
 const router = useRouter()
+const target = useRepositoryTarget()
 
 function readRevFromRoute(): string {
   const raw = route.query.rev
@@ -134,15 +137,15 @@ const selectedCommit = computed<CommitDto | null>(() => {
   return gn?.commit ?? null
 })
 
-function diffUrl(commit: CommitDto): string {
-  const params = new URLSearchParams()
-  params.set('from', `${commit.hash}^`)
-  params.set('to', commit.hash)
-  return `/diff?${params.toString()}`
+function diffUrl(commit: CommitDto): RouteLocationRaw {
+  return {
+    path: '/diff',
+    query: withRepository(target, { from: `${commit.hash}^`, to: commit.hash }),
+  }
 }
 
-function treeUrl(commit: CommitDto): string {
-  return `/tree?rev=${encodeURIComponent(commit.hash)}`
+function treeUrl(commit: CommitDto): RouteLocationRaw {
+  return { path: '/tree', query: withRepository(target, { rev: commit.hash }) }
 }
 
 // ---------- データ取得 ----------
@@ -154,7 +157,7 @@ async function loadCommits(rev: string): Promise<void> {
   expandedBranches.value = new Set()
   selectedNodeId.value = null
   try {
-    const result = await fetchCommits({ rev, after: null, limit: PAGE_SIZE, path: null })
+    const result = await fetchCommits(target, { rev, after: null, limit: PAGE_SIZE, path: null })
     if (isUnmounted || gen !== generation) return
     commits.value = result.commits
     hasMore.value = result.hasMore
@@ -177,7 +180,7 @@ async function loadMore(): Promise<void> {
   const gen = generation
   loading.value = true
   try {
-    const result = await fetchCommits({
+    const result = await fetchCommits(target, {
       rev: currentRev.value,
       after: lastCommit.hash,
       limit: PAGE_SIZE,
@@ -268,7 +271,7 @@ function syncUrl(): void {
   if (currentRev.value !== 'HEAD') {
     query.rev = currentRev.value
   }
-  void router.push({ path: '/graph', query })
+  void router.push({ path: '/graph', query: withRepository(target, query) })
 }
 
 function onRevisionSubmit(): void {
@@ -300,7 +303,7 @@ onMounted(async () => {
     viewport.initTransform(svgRef.value)
   }
 
-  const [refsResult] = await Promise.all([fetchRefs(''), loadCommits(currentRev.value)])
+  const [refsResult] = await Promise.all([fetchRefs(target, ''), loadCommits(currentRev.value)])
   if (!isUnmounted) {
     initialRefs.value = refsResult
   }
@@ -319,6 +322,7 @@ onBeforeUnmount(() => {
     <Teleport to="#page-header-slot">
       <div class="graph-header">
         <RevisionCombobox
+          :target="target"
           :model-value="currentRev"
           :initial-refs="initialRefs"
           :allow-worktree="false"

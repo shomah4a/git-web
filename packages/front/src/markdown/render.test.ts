@@ -9,6 +9,7 @@ function extractImgSrcs(html: string): string[] {
 }
 
 const context: MarkdownRenderContext = {
+  repo: null,
   mdPath: 'docs/README.md',
   rev: 'HEAD',
   wt: null,
@@ -45,13 +46,19 @@ describe('renderMarkdown — 画像 src の書き換え', () => {
   })
 
   it('wt をクエリに付与して書き換える', async () => {
-    const wtContext: MarkdownRenderContext = { mdPath: 'README.md', rev: null, wt: 'feature-x' }
+    const wtContext: MarkdownRenderContext = {
+      repo: null,
+      mdPath: 'README.md',
+      rev: null,
+      wt: 'feature-x',
+    }
     const html = await renderMarkdown('![alt](a.png)', 'test', wtContext)
     expect(extractImgSrcs(html)).toEqual(['/api/blob/raw?path=a.png&wt=feature-x'])
   })
 
   it('スペースを含むファイル名の画像を二重エンコードせず書き換える', async () => {
     const html = await renderMarkdown('![alt](<my image.png>)', 'test', {
+      repo: null,
       mdPath: 'README.md',
       rev: 'HEAD',
       wt: null,

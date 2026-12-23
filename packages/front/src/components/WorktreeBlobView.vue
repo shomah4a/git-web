@@ -26,9 +26,11 @@ import { resolveBlobContent } from './blob-content-state.js'
 import HistoryIcon from './HistoryIcon.vue'
 import { buildHistoryUrl, resolveHistoryRev } from './history-url.js'
 import { useChromeless } from './use-chromeless.js'
+import { useRepositoryTarget, withRepository } from '../repository-target.js'
 
 const route = useRoute()
 const router = useRouter()
+const target = useRepositoryTarget()
 const highlighter = inject(highlighterKey, () => createNoOpHighlighter(), true)
 const { isChromeless, toggleChromeless } = useChromeless()
 
@@ -98,7 +100,7 @@ async function loadBlob(path: string, wt: string | null): Promise<void> {
   state.value = { kind: 'loading' }
 
   try {
-    const blob = await fetchBlob(path, null, wt)
+    const blob = await fetchBlob(target, path, null, wt)
     if (isUnmounted || gen !== generation) return
 
     if (blob === null) {
@@ -107,6 +109,7 @@ async function loadBlob(path: string, wt: string | null): Promise<void> {
     }
 
     const resolved = await resolveBlobContent(
+      target,
       blob,
       path,
       null,
@@ -132,7 +135,7 @@ function navigateToWorktree(path: string): void {
   if (currentWt.value !== null) query.wt = currentWt.value
   void router.push({
     path: '/',
-    query,
+    query: withRepository(target, query),
   })
 }
 
@@ -146,7 +149,7 @@ watch(
 
 async function loadWorktreesList(): Promise<void> {
   try {
-    const items = await fetchWorktreesList()
+    const items = await fetchWorktreesList(target)
     if (isUnmounted) return
     worktrees.value = items
   } catch (err) {
@@ -189,7 +192,7 @@ onBeforeUnmount(() => {
       <router-link
         v-if="canShowHistoryLink"
         class="toolbar-button"
-        :to="buildHistoryUrl(historyRev, currentPath)"
+        :to="buildHistoryUrl(target, historyRev, currentPath)"
         title="このファイルの履歴を表示"
       >
         <HistoryIcon />

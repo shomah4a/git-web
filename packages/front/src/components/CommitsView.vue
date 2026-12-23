@@ -12,15 +12,18 @@
 
 import type { CommitDto, RefListDto } from '@git-web/common'
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import type { RouteLocationRaw } from 'vue-router'
 import { useRoute, useRouter } from 'vue-router'
 import { fetchCommits } from '../api/commits.js'
 import { fetchRefs } from '../api/refs.js'
 import RevisionCombobox from './RevisionCombobox.vue'
+import { useRepositoryTarget, withRepository } from '../repository-target.js'
 
 const PAGE_SIZE = 20
 
 const route = useRoute()
 const router = useRouter()
+const target = useRepositoryTarget()
 
 function readRevFromRoute(): string {
   const raw = route.query.rev
@@ -81,7 +84,7 @@ async function loadCommits(rev: string, path: string | null): Promise<void> {
   loading.value = true
   errorMessage.value = null
   try {
-    const result = await fetchCommits({ rev, after: null, limit: PAGE_SIZE, path })
+    const result = await fetchCommits(target, { rev, after: null, limit: PAGE_SIZE, path })
     if (isUnmounted || gen !== generation) return
     commits.value = result.commits
     hasMore.value = result.hasMore
@@ -107,7 +110,7 @@ async function loadMore(): Promise<void> {
   const gen = generation
   loadingMore.value = true
   try {
-    const result = await fetchCommits({
+    const result = await fetchCommits(target, {
       rev: currentRev.value,
       after: lastCommit.hash,
       limit: PAGE_SIZE,
@@ -134,7 +137,7 @@ function syncUrl(): void {
   if (currentPath.value !== null) {
     query.path = currentPath.value
   }
-  void router.push({ path: '/commits', query })
+  void router.push({ path: '/commits', query: withRepository(target, query) })
 }
 
 function onRevisionSubmit(): void {
@@ -151,18 +154,18 @@ function onApply(): void {
 /**
  * diff ビューへの遷移 URL を生成する。
  */
-function diffUrl(commit: CommitDto): string {
-  const params = new URLSearchParams()
-  params.set('from', `${commit.hash}^`)
-  params.set('to', commit.hash)
-  return `/diff?${params.toString()}`
+function diffUrl(commit: CommitDto): RouteLocationRaw {
+  return {
+    path: '/diff',
+    query: withRepository(target, { from: `${commit.hash}^`, to: commit.hash }),
+  }
 }
 
 /**
  * revision tree への遷移 URL を生成する。
  */
-function treeUrl(commit: CommitDto): string {
-  return `/tree?rev=${encodeURIComponent(commit.hash)}`
+function treeUrl(commit: CommitDto): RouteLocationRaw {
+  return { path: '/tree', query: withRepository(target, { rev: commit.hash }) }
 }
 
 watch(
@@ -180,7 +183,7 @@ watch(
 
 onMounted(async () => {
   const [refsResult] = await Promise.all([
-    fetchRefs(''),
+    fetchRefs(target, ''),
     loadCommits(currentRev.value, currentPath.value),
   ])
   if (!isUnmounted) {
@@ -198,6 +201,7 @@ onBeforeUnmount(() => {
     <Teleport to="#page-header-slot">
       <div class="commits-header">
         <RevisionCombobox
+          :target="target"
           :model-value="currentRev"
           :initial-refs="initialRefs"
           :allow-worktree="false"

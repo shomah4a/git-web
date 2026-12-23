@@ -1,4 +1,6 @@
 import type { LastCommitDto, TreeCommitDto, TreeCommitsResponseDto } from '@git-web/common'
+import type { RepositoryTarget } from '../repository-target.js'
+import { buildApiUrl } from './build-api-url.js'
 
 /**
  * tree-commits API 呼び出しのクライアント層 (ADR 0054)。
@@ -15,11 +17,16 @@ import type { LastCommitDto, TreeCommitDto, TreeCommitsResponseDto } from '@git-
  * @param wt 対象 worktree 名 (ADR 0055)。null の場合は default worktree
  */
 export async function fetchTreeCommits(
+  target: RepositoryTarget,
   rev: string | null,
   path: string,
   wt: string | null = null,
 ): Promise<ReadonlyArray<TreeCommitDto>> {
-  const url = buildUrl(rev, path, wt)
+  const url = buildApiUrl(target, '/api/tree-commits', {
+    rev,
+    path: path === '' ? null : path,
+    wt: wt === '' ? null : wt,
+  })
   const response = await fetch(url)
   if (!response.ok) {
     throw new Error(`/api/tree-commits returned HTTP ${response.status.toString()}`)
@@ -29,21 +36,6 @@ export async function fetchTreeCommits(
     throw new Error('/api/tree-commits returned unexpected body shape')
   }
   return data.entries
-}
-
-function buildUrl(rev: string | null, path: string, wt: string | null): string {
-  const params = new URLSearchParams()
-  if (rev !== null) {
-    params.set('rev', rev)
-  }
-  if (path !== '') {
-    params.set('path', path)
-  }
-  if (wt !== null && wt !== '') {
-    params.set('wt', wt)
-  }
-  const query = params.toString()
-  return query === '' ? '/api/tree-commits' : `/api/tree-commits?${query}`
 }
 
 // ---------- 型ガード ----------
