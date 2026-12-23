@@ -18,7 +18,7 @@ help:
 	@echo "  lint      - 全パッケージに lint を実行"
 	@echo "  typecheck - 全パッケージで TypeScript の型チェック"
 	@echo "  check     - lint + fmt-check + typecheck + test を一括実行"
-	@echo "  serve     - 開発サーバーを起動 (ビルド後 ./bin/git-web を起動)"
+	@echo "  serve     - ビルド後に常駐サーバーを再起動して開く (停止は ./bin/git-web --kill)"
 	@echo "  clean     - ビルド成果物とローカルキャッシュを削除"
 
 install:

@@ -185,12 +185,13 @@ describe('画面ごとの repo の引き継ぎ', () => {
   )
 
   it.each(SCREENS)(
-    '%s 画面を repo なしで開くとリンクにも API 呼び出しにも repo を付けない',
+    '%s 画面を repo なしで開くと API を呼ばず git web の実行を案内する',
     async (_name, path, query) => {
       const { wrapper } = await mountAt(path, query)
 
-      expect(requestedRepos()).toEqual([null])
-      expect(linkedRepos()).toEqual([null])
+      expect(requested).toEqual([])
+      expect(wrapper.find('.repository-missing').text()).toContain('git web')
+      expect(wrapper.find('.view-tabs').exists()).toBe(false)
       wrapper.unmount()
     },
   )

@@ -1,22 +1,18 @@
 #!/usr/bin/env node
 /**
- * git-web エントリスクリプト。
+ * git-web エントリスクリプト (ADR 0064)。
  *
- * `git web` として実行されると、このファイルが起動し、
- * - 同一リポジトリで既に起動中のインスタンスがあればその URL を出力し、
- *   ブラウザを開いて即終了する (ADR 0044)
- * - それ以外は api サーバーを 127.0.0.1 の空きポートで起動し、
- *   packages/front/dist を静的配信元としてマウント、
- *   レジストリに自身を登録してからブラウザを自動で開く
+ * - `git web`: 常駐サーバーを再起動し、cwd のリポジトリをブラウザで開く
+ * - `git web --kill`: 常駐サーバーを停止する
+ * - `--serve` は常駐サーバー自身を動かすための内部用オプションで、
+ *   `git web` がバックグラウンドのプロセスに渡す
  *
  * 前提: ./bin/pnpm build 済み（packages/api/dist と
  * packages/front/dist の両方が存在すること）
  *
  * 環境変数:
- * - PORT: 待ち受けポートを明示指定する。未指定なら OS 自動割当 (port 0)。
- *   複数リポジトリの並行起動に影響しないよう、通常は未指定で問題ない。
- *   固定ポートが必要な用途（dev サーバーの vite proxy など）のための escape
- *   hatch として残している。経緯は ADR 0044 参照。
+ * - PORT: 待ち受けポート。未指定なら 27906。起動も停止もこのポートの
+ *   サーバーだけを対象とする
  */
 
 import { spawn } from 'node:child_process'
@@ -25,10 +21,13 @@ import { dirname, resolve } from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 
+const SERVE_OPTION = '--serve'
+const USAGE = 'usage: git web [--kill]'
+
 const scriptPath = fileURLToPath(import.meta.url)
-const repoRoot = dirname(dirname(scriptPath))
-const apiMainPath = resolve(repoRoot, 'packages/api/dist/main.js')
-const frontDistPath = resolve(repoRoot, 'packages/front/dist')
+const projectRoot = dirname(dirname(scriptPath))
+const apiMainPath = resolve(projectRoot, 'packages/api/dist/main.js')
+const frontDistPath = resolve(projectRoot, 'packages/front/dist')
 
 if (!existsSync(apiMainPath)) {
   console.error(`api is not built: ${apiMainPath} not found`)
@@ -43,57 +42,102 @@ if (!existsSync(frontDistPath)) {
 }
 
 /**
- * @typedef {{ kind: 'existing', url: string, pid: number, repoRoot: string }} ExistingInstance
- * @typedef {{ kind: 'started', url: string, port: number, pid: number, repoRoot: string,
- *   close: () => Promise<void> }} StartedInstance
- * @typedef {ExistingInstance | StartedInstance} LaunchResult
+ * @typedef {{ probe: unknown }} DaemonIO
  *
  * @type {{
- *   launch: (options: { cwd?: string; host?: string; port?: number; staticDir?: string }) => Promise<LaunchResult>,
- *   readPortFromEnv: (env: NodeJS.ProcessEnv) => number | undefined,
+ *   start: (options: { port: number; staticDir: string; onShutdown: () => void }) =>
+ *     Promise<{ url: string }>,
+ *   restartDaemon: (io: DaemonIO, port: number) => Promise<void>,
+ *   stopDaemon: (io: DaemonIO, port: number) => Promise<'stopped' | 'not-running'>,
+ *   createNodeDaemonIO: (serverArgs: string[]) => DaemonIO,
+ *   resolveRepositoryRoot: (path: string) => Promise<string>,
+ *   listRepositoryEnvNames: () => Promise<string[]>,
+ *   resolveLogPath: (port: number) => string,
+ *   buildPageUrl: (port: number, repoRoot: string) => string,
+ *   readPortFromEnv: (env: NodeJS.ProcessEnv) => number,
  * }}
  */
-const apiModule = await import(apiMainPath)
-
-const port = apiModule.readPortFromEnv(process.env)
+const api = await import(apiMainPath)
 
 try {
-  const result = await apiModule.launch({
-    cwd: process.cwd(),
-    staticDir: frontDistPath,
-    ...(port !== undefined ? { port } : {}),
-  })
-
-  if (result.kind === 'existing') {
-    console.log(`git-web already running for this repository: ${result.url}`)
-    console.log(`target repository: ${result.repoRoot}`)
-    console.log(`existing pid: ${result.pid}`)
-    openBrowser(result.url)
-    process.exit(0)
-  }
-
-  console.log(`git-web listening on ${result.url}`)
-  console.log(`target repository: ${result.repoRoot}`)
-  openBrowser(result.url)
-
-  // ADR 0045 / ADR 0049: ローカル専用 CLI では graceful shutdown の実益が無い。
-  // SIGINT / SIGTERM では即時 exit する。HTTP サーバの socket は OS が回収する。
-  // ADR 0049 によりレジストリのエントリは削除しない（ポート永続化のため）。
-  // 次回起動時に isEntryLive で生死判定する。
-  // exit code は POSIX 慣習に従い 128 + signal number を返す。
-  /** @type {Record<'SIGINT' | 'SIGTERM', number>} */
-  const SIGNAL_EXIT_CODES = { SIGINT: 130, SIGTERM: 143 }
-  /**
-   * @param {'SIGINT' | 'SIGTERM'} signal
-   */
-  const shutdown = (signal) => {
-    process.exit(SIGNAL_EXIT_CODES[signal])
-  }
-  process.on('SIGINT', () => shutdown('SIGINT'))
-  process.on('SIGTERM', () => shutdown('SIGTERM'))
+  await run(process.argv.slice(2))
 } catch (err) {
-  console.error(err instanceof Error ? err.message : 'failed to start')
+  console.error(err instanceof Error ? err.message : 'failed to run git-web')
   process.exit(1)
+}
+
+/**
+ * @param {string[]} args
+ */
+async function run(args) {
+  const [option, ...rest] = args
+  if (rest.length > 0) {
+    throw new Error(USAGE)
+  }
+  const port = api.readPortFromEnv(process.env)
+  switch (option) {
+    case undefined:
+      return openRepository(port)
+    case '--kill':
+      return kill(port)
+    case SERVE_OPTION:
+      return serve(port)
+    default:
+      throw new Error(USAGE)
+  }
+}
+
+/**
+ * @param {number} port
+ */
+async function openRepository(port) {
+  // GIT_DIR などが残っていると、cwd と関係なく 1 つのリポジトリに解決される。
+  // この後に起動するサーバーにも引き継がれるため、このプロセスから取り除く
+  for (const name of await api.listRepositoryEnvNames()) {
+    delete process.env[name]
+  }
+
+  // 失敗した場合に動いているサーバーを止めないよう、再起動より先に確認する
+  const repoRoot = await api.resolveRepositoryRoot(process.cwd())
+
+  try {
+    await api.restartDaemon(createDaemonIO(), port)
+  } catch (err) {
+    console.error(`log: ${api.resolveLogPath(port)}`)
+    throw err
+  }
+
+  const url = api.buildPageUrl(port, repoRoot)
+  console.log(`git-web: ${url}`)
+  console.log('run "git web --kill" to stop the server')
+  openBrowser(url)
+}
+
+/**
+ * @param {number} port
+ */
+async function kill(port) {
+  const result = await api.stopDaemon(createDaemonIO(), port)
+  console.log(
+    result === 'stopped' ? 'git-web stopped' : `git-web is not running on port ${port.toString()}`,
+  )
+}
+
+/**
+ * @param {number} port
+ */
+async function serve(port) {
+  // ADR 0045: graceful shutdown は行わず即時終了する。ソケットは OS が回収する
+  const server = await api.start({
+    port,
+    staticDir: frontDistPath,
+    onShutdown: () => process.exit(0),
+  })
+  console.log(`${new Date().toISOString()} listening on ${server.url} (pid ${process.pid})`)
+}
+
+function createDaemonIO() {
+  return api.createNodeDaemonIO([scriptPath, SERVE_OPTION])
 }
 
 /**

@@ -33,7 +33,6 @@ async function request(method: string, url: string): Promise<unknown> {
   const routes = createRepositoryRoutes({
     resolveRoot: (path) => Promise.resolve(`root-of-${path}`),
     handlersFor: (repoRoot) => Promise.resolve(fakeHandlers(repoRoot)),
-    defaultRoot: 'default',
   })
   const handler = dispatch(routes, { method, url })
   if (handler === null) {
@@ -48,8 +47,10 @@ describe('createRepositoryRoutes', () => {
     expect(await request('GET', '/api/tree?repo=%2Fa%20b%2Bc&rev=HEAD')).toBe('root-of-/a b+c:tree')
   })
 
-  it('repo を省略すると defaultRoot のリポジトリの handler を呼ぶ', async () => {
-    expect(await request('GET', '/api/tree?rev=HEAD')).toBe('default:tree')
+  it('repo を省略すると InvalidRepositoryPathError になる', async () => {
+    await expect(request('GET', '/api/tree?rev=HEAD')).rejects.toBeInstanceOf(
+      InvalidRepositoryPathError,
+    )
   })
 
   it('同じパスの GET と POST を別の handler に振り分ける', async () => {

@@ -59,7 +59,7 @@ describe('App.vue', () => {
       history: createMemoryHistory(),
       routes: [{ path: '/', component: { template: '<div />' } }],
     })
-    await router.push('/')
+    await router.push('/?repo=/home/u/repo')
     await router.isReady()
 
     const wrapper = mount(App, { global: { plugins: [router] } })
@@ -87,7 +87,7 @@ describe('App.vue', () => {
       history: createMemoryHistory(),
       routes: [{ path: '/', component: { template: '<div />' } }],
     })
-    await router.push('/')
+    await router.push('/?repo=/home/u/repo')
     await router.isReady()
 
     const wrapper = mount(App, { global: { plugins: [router] } })
@@ -108,7 +108,7 @@ describe('App.vue', () => {
       history: createMemoryHistory(),
       routes: [{ path: '/', component: { template: '<div />' } }],
     })
-    await router.push('/')
+    await router.push('/?repo=/home/u/repo')
     await router.isReady()
 
     const wrapper = mount(App, { global: { plugins: [router] } })
@@ -148,7 +148,7 @@ describe('App.vue', () => {
         },
       ],
     })
-    await router.push('/')
+    await router.push('/?repo=/home/u/repo')
     await router.isReady()
 
     const wrapper = mount(App, {

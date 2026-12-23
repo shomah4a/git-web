@@ -535,6 +535,37 @@ describe('listen関数', () => {
   })
 })
 
+describe('afterResponse', () => {
+  it('クライアントが応答を受け取れる状態で呼ばれる', async () => {
+    const events: string[] = []
+    const finished = new Promise<void>((resolve) => {
+      server = createApiServer({
+        routes: [
+          {
+            method: 'GET',
+            path: '/bye',
+            handler: () => ({
+              status: 202,
+              body: 'bye',
+              afterResponse: () => {
+                events.push('after')
+                resolve()
+              },
+            }),
+          },
+        ],
+      })
+    })
+    const addr = await listen(server, '127.0.0.1', 0)
+
+    const response = await fetch(`http://${addr.host}:${addr.port.toString()}/bye`)
+    expect(response.status).toBe(202)
+    expect(await response.text()).toBe('bye')
+    await finished
+    expect(events).toEqual(['after'])
+  })
+})
+
 describe('isFetchSiteAllowed', () => {
   it.each([
     ['same-origin', '/api/repo', true],

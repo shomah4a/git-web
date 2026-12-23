@@ -64,8 +64,6 @@ export type RepositoryRoutesDeps = {
   /** パスから作業ツリーのルートを求める。リポジトリ外なら例外を投げる */
   readonly resolveRoot: (path: string) => Promise<string>
   readonly handlersFor: RepositoryHandlersProvider
-  /** `repo` を省略したリクエストが対象とするリポジトリのルート */
-  readonly defaultRoot: string
 }
 
 /**
@@ -77,9 +75,7 @@ export function createRepositoryRoutes(deps: RepositoryRoutesDeps): ReadonlyArra
     path,
     handler: async (req) => {
       const { searchParams } = new URL(req.url, 'http://localhost')
-      const repositoryPath = parseRepoParam(searchParams)
-      const repoRoot =
-        repositoryPath === null ? deps.defaultRoot : await deps.resolveRoot(repositoryPath)
+      const repoRoot = await deps.resolveRoot(parseRepoParam(searchParams))
       const handlers = await deps.handlersFor(repoRoot)
       return handlers[name](req)
     },

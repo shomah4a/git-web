@@ -8,7 +8,7 @@
  */
 
 import { parseDiffPath } from '../domain/diff-path.js'
-import { InvalidWorktreeNameError } from '../domain/errors.js'
+import { InvalidRepositoryPathError, InvalidWorktreeNameError } from '../domain/errors.js'
 import { parseRepositoryPath } from '../domain/repository-path.js'
 import type { Revision } from '../domain/revision.js'
 import { parseRevision } from '../domain/revision.js'
@@ -16,12 +16,14 @@ import { parseRevision } from '../domain/revision.js'
 /**
  * repo クエリのパース (ADR 0063)。
  *
- * - キー自体が無い: 既定のリポジトリ指定として null を返す
- * - キーあり (空文字含む): parseRepositoryPath に渡す
+ * 必須パラメータ。キー自体が無い場合も形式の誤りとして例外を投げる (ADR 0064)。
  */
-export function parseRepoParam(params: URLSearchParams): string | null {
+export function parseRepoParam(params: URLSearchParams): string {
   const raw = params.get('repo')
-  return raw === null ? null : parseRepositoryPath(raw)
+  if (raw === null) {
+    throw new InvalidRepositoryPathError('', 'missing repo parameter')
+  }
+  return parseRepositoryPath(raw)
 }
 
 /**

@@ -16,6 +16,7 @@ import { dirname, join } from 'node:path'
 import process from 'node:process'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { LivenessChecks, Logger, RegistryIO } from './registry.js'
+import { resolveStateDir } from './state-dir.js'
 
 export const REGISTRY_FILE_NAME = 'instances.json'
 export const REGISTRY_LOCK_NAME = 'instances.json.lock'
@@ -26,36 +27,10 @@ const LOCK_MAX_RETRIES = 10
 const HTTP_CHECK_TIMEOUT_MS = 500
 
 /**
- * レジストリディレクトリのパスを解決する。
- *
- * 優先順:
- *   1. `XDG_STATE_HOME` が定義されていれば `${XDG_STATE_HOME}/git-web`
- *   2. Windows の場合 `LOCALAPPDATA` があれば `${LOCALAPPDATA}/git-web`
- *   3. fallback: `~/.local/state/git-web`
- */
-export function resolveRegistryDir(
-  env: NodeJS.ProcessEnv,
-  platform: NodeJS.Platform,
-  home: string,
-): string {
-  const xdg = env['XDG_STATE_HOME']
-  if (typeof xdg === 'string' && xdg !== '') {
-    return join(xdg, 'git-web')
-  }
-  if (platform === 'win32') {
-    const localAppData = env['LOCALAPPDATA']
-    if (typeof localAppData === 'string' && localAppData !== '') {
-      return join(localAppData, 'git-web')
-    }
-  }
-  return join(home, '.local', 'state', 'git-web')
-}
-
-/**
  * カレントプロセス環境でのレジストリ / ロックファイルパスを返す。
  */
 export function resolveRegistryPaths(): { dir: string; filePath: string; lockPath: string } {
-  const dir = resolveRegistryDir(process.env, process.platform, homedir())
+  const dir = resolveStateDir(process.env, process.platform, homedir())
   return {
     dir,
     filePath: join(dir, REGISTRY_FILE_NAME),
