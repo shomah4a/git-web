@@ -11,9 +11,18 @@ import {
   HEALTH_APP_NAME,
   listRepositoryEnvNames,
   PORT_CONFLICT_EXIT_CODE,
+  recordServerPid,
   resolveLogPath,
 } from './lifecycle/daemon-io-node.js'
-import { buildPageUrl, readPortFromEnv, restartDaemon, stopDaemon } from './lifecycle/daemon.js'
+import {
+  buildPageUrl,
+  ensureDaemon,
+  forceStopDaemon,
+  parsePort,
+  readPortFromEnv,
+  restartDaemon,
+  stopDaemon,
+} from './lifecycle/daemon.js'
 import { createRepositoryHandlers } from './lifecycle/repository-handlers.js'
 import { resolveRepositoryRoot } from './lifecycle/repository-root.js'
 import { cacheRepositoryHandlers, createRepositoryRoutes } from './lifecycle/repository-routes.js'
@@ -21,9 +30,13 @@ import { cacheRepositoryHandlers, createRepositoryRoutes } from './lifecycle/rep
 export {
   buildPageUrl,
   createNodeDaemonIO,
+  ensureDaemon,
+  forceStopDaemon,
   listRepositoryEnvNames,
+  parsePort,
   PORT_CONFLICT_EXIT_CODE,
   readPortFromEnv,
+  recordServerPid,
   resolveLogPath,
   resolveRepositoryRoot,
   restartDaemon,

@@ -6,7 +6,7 @@
  * 未ビルドのローカル環境ではテストを skip する。
  */
 
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import {
   chmod,
@@ -123,6 +123,17 @@ function logPathOf(serverPort: number): string {
   return join(baseDir, 'state', 'git-web', `server-${serverPort.toString()}.log`)
 }
 
+function pidPathOf(serverPort: number): string {
+  return join(baseDir, 'state', 'git-web', `server-${serverPort.toString()}.pid`)
+}
+
+async function recordedPid(): Promise<number> {
+  const pid = Number(await readFile(pidPathOf(port), 'utf8'))
+  // 1 以下へのシグナルは無関係なプロセスに届くため、テストでも送らない
+  if (!Number.isInteger(pid) || pid <= 1) throw new Error(`invalid pid: ${pid.toString()}`)
+  return pid
+}
+
 async function openedUrls(): Promise<ReadonlyArray<string>> {
   // ブラウザの起動は git web の終了を待たないため、記録されるまで待つ
   for (let attempt = 0; attempt < 100 && !existsSync(openedUrlsPath); attempt++) {
@@ -139,7 +150,9 @@ beforeEach(async () => {
   port = await findFreePort()
 
   await mkdir(join(baseDir, 'bin'))
-  await symlink(await findExecutable('git'), join(baseDir, 'bin', 'git'))
+  for (const command of ['git', 'ps']) {
+    await symlink(await findExecutable(command), join(baseDir, 'bin', command))
+  }
   for (const opener of ['open', 'xdg-open', 'cmd.exe']) {
     const path = join(baseDir, 'bin', opener)
     // 最後の引数が URL。シェルの組み込みコマンドだけで書く
@@ -194,20 +207,44 @@ describe.skipIf(!distReady)('bin/git-web', () => {
   )
 
   it(
-    '再実行すると新しいサーバーに置き換わり --kill で停止する',
+    '再実行すると別のリポジトリでも同じサーバーを使ってブラウザで開く',
+    async () => {
+      expect((await runGitWeb([])).stdout).toContain('server started')
+      const first = await currentInstanceId()
+      await openedUrls()
+      await rm(openedUrlsPath)
+
+      const otherDir = join(baseDir, 'other')
+      await execFileAsync('git', ['init', '-q', otherDir])
+      const result = await runGitWeb([], { cwd: otherDir })
+      expect(result).toMatchObject({ code: 0, stderr: '' })
+      expect(result.stdout).not.toContain('started')
+      expect(await currentInstanceId()).toBe(first)
+      const urls = await openedUrls()
+      expect(urls.map((url) => new URL(url).searchParams.get('repo'))).toEqual([otherDir])
+    },
+    TEST_TIMEOUT_MS,
+  )
+
+  it(
+    '--reboot で新しいサーバーに置き換えてブラウザで開き --kill で停止する',
     async () => {
       await runGitWeb([])
       const first = await currentInstanceId()
+      await openedUrls()
+      await rm(openedUrlsPath)
       // ブラウザで開いた状態の keep-alive 接続があっても再起動できることを確認する
       const socket = createConnection({ port, host: '127.0.0.1' })
       socket.on('error', () => undefined)
       socket.write(`GET /api/health HTTP/1.1\r\nHost: 127.0.0.1:${port.toString()}\r\n\r\n`)
       await new Promise((done) => socket.once('data', done))
 
-      expect((await runGitWeb([])).code).toBe(0)
+      expect(await runGitWeb(['--reboot'])).toMatchObject({ code: 0, stderr: '' })
       const second = await currentInstanceId()
       expect(second).not.toBeNull()
       expect(second).not.toBe(first)
+      const urls = await openedUrls()
+      expect(urls.map((url) => new URL(url).searchParams.get('repo'))).toEqual([repoDir])
       socket.destroy()
 
       expect(await runGitWeb(['--kill'])).toMatchObject({ code: 0, stdout: 'git-web stopped\n' })
@@ -221,14 +258,73 @@ describe.skipIf(!distReady)('bin/git-web', () => {
   )
 
   it(
-    'リポジトリ外で実行するとエラーになり動いているサーバーは残る',
+    '停止中に --reboot を実行するとサーバーを起動する',
+    async () => {
+      expect(await runGitWeb(['--reboot'])).toMatchObject({ code: 0, stderr: '' })
+      expect(await currentInstanceId()).not.toBeNull()
+    },
+    TEST_TIMEOUT_MS,
+  )
+
+  it.each([
+    ['--kill', '-f'],
+    ['--force', '--reboot'],
+  ])(
+    '応答しなくなったサーバーを %s %s で待たずに止められる',
+    async (...args) => {
+      await runGitWeb([])
+      const pid = await recordedPid()
+      process.kill(pid, 'SIGSTOP')
+
+      const startedAt = performance.now()
+      expect(await runGitWeb(args)).toMatchObject({ code: 0, stderr: '' })
+      expect(performance.now() - startedAt).toBeLessThan(10_000)
+      const instanceId = await currentInstanceId()
+      if (args.includes('--reboot')) {
+        expect(instanceId).not.toBeNull()
+        expect(await recordedPid()).not.toBe(pid)
+      } else {
+        expect(instanceId).toBeNull()
+      }
+    },
+    TEST_TIMEOUT_MS,
+  )
+
+  it(
+    '--force は記録された PID が git-web のサーバーでなければそのプロセスを止めない',
+    async () => {
+      await runGitWeb([])
+      const serverPid = await recordedPid()
+      const bystander = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'])
+      try {
+        if (bystander.pid === undefined) throw new Error('failed to spawn')
+        await writeFile(pidPathOf(port), `${bystander.pid.toString()}\n`)
+
+        const result = await runGitWeb(['--kill', '--force'])
+        expect(result.code).toBe(1)
+        expect(result.stderr).toContain('no git-web process to kill')
+        expect(bystander.exitCode).toBeNull()
+        expect(bystander.signalCode).toBeNull()
+        expect(await currentInstanceId()).not.toBeNull()
+      } finally {
+        bystander.kill('SIGKILL')
+        await writeFile(pidPathOf(port), `${serverPid.toString()}\n`)
+      }
+    },
+    TEST_TIMEOUT_MS,
+  )
+
+  it(
+    'リポジトリ外での実行と --reboot はエラーになり動いているサーバーは残る',
     async () => {
       await runGitWeb([])
       const before = await currentInstanceId()
 
-      const result = await runGitWeb([], { cwd: baseDir })
-      expect(result.code).toBe(1)
-      expect(result.stderr).toContain('not a git repository')
+      for (const args of [[], ['--reboot'], ['--reboot', '--force']]) {
+        const result = await runGitWeb(args, { cwd: baseDir })
+        expect(result.code).toBe(1)
+        expect(result.stderr).toContain('not a git repository')
+      }
       expect(await currentInstanceId()).toBe(before)
     },
     TEST_TIMEOUT_MS,
@@ -241,7 +337,12 @@ describe.skipIf(!distReady)('bin/git-web', () => {
       // 1 巡目は停止中、2 巡目以降は稼働中のサーバーを奪い合う
       for (let round = 0; round < 4; round++) {
         results.push(
-          ...(await Promise.all([runGitWeb([]), runGitWeb([]), runGitWeb([]), runGitWeb([])])),
+          ...(await Promise.all([
+            runGitWeb([]),
+            runGitWeb([]),
+            runGitWeb(['--reboot']),
+            runGitWeb(['--reboot']),
+          ])),
         )
       }
       expect(results.filter((result) => result.code !== 0 || result.stderr !== '')).toEqual([])
@@ -318,11 +419,14 @@ describe.skipIf(!distReady)('bin/git-web', () => {
       })
       await listenOn(occupant, port)
 
-      for (const args of [[], ['--kill']]) {
+      for (const args of [[], ['--reboot'], ['--kill']]) {
         const result = await runGitWeb(args)
         expect(result.code).toBe(1)
         expect(result.stderr).toContain('in use by another program')
       }
+      const forced = await runGitWeb(['--kill', '--force'])
+      expect(forced.code).toBe(1)
+      expect(forced.stderr).toContain('no git-web process to kill')
       expect(new Set(requests)).toEqual(new Set(['GET /api/health']))
     },
     TEST_TIMEOUT_MS,
@@ -346,9 +450,12 @@ describe.skipIf(!distReady)('bin/git-web', () => {
     TEST_TIMEOUT_MS,
   )
 
-  it('未知のオプションでは使い方を表示してエラーになる', async () => {
-    const result = await runGitWeb(['--unknown'])
-    expect(result.code).toBe(1)
-    expect(result.stderr).toContain('usage: git web [--kill]')
-  })
+  it.each([['--unknown'], ['--force'], ['--reboot --kill'], ['--reboot extra']])(
+    '引数 %s では使い方を表示してエラーになる',
+    async (args) => {
+      const result = await runGitWeb(args.split(' '))
+      expect(result.code).toBe(1)
+      expect(result.stderr).toContain('usage: git web')
+    },
+  )
 })

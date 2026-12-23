@@ -44,7 +44,7 @@ check:
 
 serve:
 	$(PNPM) build
-	./bin/git-web
+	./bin/git-web --reboot
 
 clean:
 	rm -rf node_modules packages/*/node_modules packages/*/dist .pnpm-store .corepack

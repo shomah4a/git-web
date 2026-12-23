@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import type { DaemonIO, PortState, ServerStatus } from './daemon.js'
-import { buildPageUrl, DEFAULT_PORT, readPortFromEnv, restartDaemon, stopDaemon } from './daemon.js'
+import {
+  buildPageUrl,
+  DEFAULT_PORT,
+  ensureDaemon,
+  forceStopDaemon,
+  isServerCommand,
+  readPortFromEnv,
+  restartDaemon,
+  stopDaemon,
+} from './daemon.js'
 
 const PORT = 12345
 
@@ -21,6 +30,8 @@ function createWorld(
     readonly onSpawn?: (world: World) => void
     readonly onSleep?: (world: World) => void
     readonly serverStatus?: ServerStatus
+    /** forceKill が対象のプロセスを見つけるか */
+    readonly killable?: boolean
   } = {},
 ): World {
   let now = 0
@@ -35,6 +46,12 @@ function createWorld(
         const onShutdown = overrides.onShutdown ?? ((w) => (w.state = { kind: 'free' }))
         onShutdown(world)
         return Promise.resolve()
+      },
+      forceKill: () => {
+        if (overrides.killable !== true) return Promise.resolve(false)
+        events.push('force-kill')
+        world.state = { kind: 'free' }
+        return Promise.resolve(true)
       },
       spawnServer: (port) => {
         events.push(`spawn:${port.toString()}`)
@@ -137,14 +154,16 @@ describe('stopDaemon', () => {
 describe('restartDaemon', () => {
   it('動いている git-web を停止してから新しいサーバーを起動する', async () => {
     const world = createWorld(RUNNING)
-    await restartDaemon(world.io, PORT)
+    await restartDaemon(world.io, PORT, stopDaemon)
     expect(world.events).toEqual(['shutdown', 'spawn:12345'])
     expect(world.state).toEqual({ kind: 'git-web', instanceId: 'new' })
   })
 
   it('別のプログラムがポートを使用中ならサーバーを起動しない', async () => {
     const world = createWorld({ kind: 'occupied' })
-    await expect(restartDaemon(world.io, PORT)).rejects.toThrow('in use by another program')
+    await expect(restartDaemon(world.io, PORT, stopDaemon)).rejects.toThrow(
+      'in use by another program',
+    )
     expect(world.events).toEqual([])
   })
 
@@ -158,14 +177,14 @@ describe('restartDaemon', () => {
         },
       },
     )
-    await restartDaemon(world.io, PORT)
+    await restartDaemon(world.io, PORT, stopDaemon)
     expect(world.io.nowMs()).toBeGreaterThanOrEqual(1_000)
     expect(world.io.nowMs()).toBeLessThan(2_000)
   })
 
   it('起動したサーバーが異常終了したらタイムアウトを待たずに例外を投げる', async () => {
     const world = createWorld({ kind: 'free' }, { onSpawn: keepState, serverStatus: FAILED })
-    await expect(restartDaemon(world.io, PORT)).rejects.toThrow(
+    await expect(restartDaemon(world.io, PORT, stopDaemon)).rejects.toThrow(
       'exited during startup: exit code 1',
     )
     expect(world.io.nowMs()).toBe(0)
@@ -173,7 +192,7 @@ describe('restartDaemon', () => {
 
   it('起動したサーバーが終了しても別の git-web が応答していれば成功する', async () => {
     const world = createWorld({ kind: 'free' }, { serverStatus: FAILED })
-    await expect(restartDaemon(world.io, PORT)).resolves.toBeUndefined()
+    await expect(restartDaemon(world.io, PORT, stopDaemon)).resolves.toBeUndefined()
   })
 
   it('ポートの取り合いに負けても相手の git-web が応答すれば起動し直さない', async () => {
@@ -189,7 +208,7 @@ describe('restartDaemon', () => {
         },
       },
     )
-    await restartDaemon(world.io, PORT)
+    await restartDaemon(world.io, PORT, stopDaemon)
     expect(world.events).toEqual(['spawn:12345'])
   })
 
@@ -203,14 +222,101 @@ describe('restartDaemon', () => {
         },
       },
     )
-    await restartDaemon(world.io, PORT)
+    await restartDaemon(world.io, PORT, stopDaemon)
     expect(world.events).toEqual(['spawn:12345', 'spawn:12345'])
   })
 
   it('サーバーが応答しないままタイムアウトしたら例外を投げる', async () => {
     const world = createWorld({ kind: 'free' }, { onSpawn: keepState })
-    await expect(restartDaemon(world.io, PORT)).rejects.toThrow('did not start in time')
+    await expect(restartDaemon(world.io, PORT, stopDaemon)).rejects.toThrow('did not start in time')
     expect(world.io.nowMs()).toBe(30_000)
+  })
+})
+
+describe('ensureDaemon', () => {
+  it('git-web が動いていれば起動も停止もせず reused を返す', async () => {
+    const world = createWorld(RUNNING)
+    await expect(ensureDaemon(world.io, PORT)).resolves.toBe('reused')
+    expect(world.events).toEqual([])
+  })
+
+  it('ポートが空いていればサーバーを起動して started を返す', async () => {
+    const world = createWorld({ kind: 'free' })
+    await expect(ensureDaemon(world.io, PORT)).resolves.toBe('started')
+    expect(world.events).toEqual(['spawn:12345'])
+  })
+
+  it('別のプログラムが使用中なら起動せず例外を投げる', async () => {
+    const world = createWorld({ kind: 'occupied' })
+    await expect(ensureDaemon(world.io, PORT)).rejects.toThrow('in use by another program')
+    expect(world.events).toEqual([])
+  })
+
+  it('応答がなければ 30 秒待ってから --force を案内する例外を投げる', async () => {
+    const world = createWorld({ kind: 'unresponsive' })
+    await expect(ensureDaemon(world.io, PORT)).rejects.toThrow('git web --reboot --force')
+    expect(world.io.nowMs()).toBe(30_000)
+    expect(world.events).toEqual([])
+  })
+
+  it.each([
+    ['git-web が応答すれば再利用する', RUNNING, 'reused'],
+    ['ポートが空けば起動する', { kind: 'free' }, 'started'],
+  ] as const)('応答を待つ間に%s', async (_label, next, expected) => {
+    const world = createWorld(
+      { kind: 'unresponsive' },
+      {
+        onSleep: (w) => {
+          if (w.events.length === 0) w.state = next
+        },
+      },
+    )
+    await expect(ensureDaemon(world.io, PORT)).resolves.toBe(expected)
+  })
+})
+
+describe('forceStopDaemon', () => {
+  it('応答しない git-web を待たずに強制終了する', async () => {
+    const world = createWorld({ kind: 'unresponsive' }, { killable: true })
+    await expect(forceStopDaemon(world.io, PORT)).resolves.toBe('stopped')
+    expect(world.events).toEqual(['force-kill'])
+    expect(world.io.nowMs()).toBe(0)
+  })
+
+  it('対象のプロセスがなくポートが空いていれば not-running を返す', async () => {
+    const world = createWorld({ kind: 'free' })
+    await expect(forceStopDaemon(world.io, PORT)).resolves.toBe('not-running')
+  })
+
+  it.each([{ kind: 'occupied' }, { kind: 'unresponsive' }, RUNNING] as const)(
+    '対象のプロセスがなくポートが $kind なら何も止めず例外を投げる',
+    async (state) => {
+      const world = createWorld(state)
+      await expect(forceStopDaemon(world.io, PORT)).rejects.toThrow('no git-web process to kill')
+      expect(world.events).toEqual([])
+    },
+  )
+
+  it('restartDaemon に渡すと強制終了してから起動する', async () => {
+    const world = createWorld({ kind: 'unresponsive' }, { killable: true })
+    await restartDaemon(world.io, PORT, forceStopDaemon)
+    expect(world.events).toEqual(['force-kill', 'spawn:12345'])
+  })
+})
+
+describe('isServerCommand', () => {
+  it.each([
+    ['/usr/bin/node /opt/git-web/bin/git-web --serve=12345\n', true],
+    ['/usr/bin/node /opt/my tools/bin/git-web --serve=12345', true],
+    ['/usr/bin/node /opt/git-web/bin/git-web --serve=1234', false],
+    ['/usr/bin/node /opt/git-web/bin/git-web --serve=123456', false],
+    ['/usr/bin/node /opt/git-web/bin/git-web --kill', false],
+    ['/usr/bin/node /opt/not-git-web --serve=12345', false],
+    ['vim /opt/git-web/bin/git-web', false],
+    ['[node] <defunct>', false],
+    ['', false],
+  ])('コマンドライン %j の判定は %s になる', (command, expected) => {
+    expect(isServerCommand(command, PORT)).toBe(expected)
   })
 })
 

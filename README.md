@@ -59,20 +59,22 @@ monorepo (pnpm workspace) 3 パッケージ + ローカル pnpm ラッパー:
 ./bin/git-web
 ```
 
-サーバーがバックグラウンドで起動し、実行したリポジトリをブラウザで開きます。サーバーは全リポジトリで 1 つです（ADR 0064 参照）。
+実行したリポジトリをブラウザで開きます。サーバーは全リポジトリで 1 つで、バックグラウンドで動きます（ADR 0064 参照）。動いていなければ起動し、動いていればそのまま使います。
 
 ```
+git-web server started (run "git web --kill" to stop)
 git-web: http://127.0.0.1:27906/?repo=/home/user/some-repo
-run "git web --kill" to stop the server
 ```
 
-実行するたびにサーバーを再起動するので、git-web を再ビルドした後はもう一度実行すれば反映されます。URL は変わらないため、他のリポジトリを開いているタブもそのまま使えます。
+| コマンド           | 動作                                       |
+| ------------------ | ------------------------------------------ |
+| `git web`          | リポジトリを開く（必要ならサーバーを起動） |
+| `git web --reboot` | サーバーを再起動してからリポジトリを開く   |
+| `git web --kill`   | サーバーを停止する                         |
 
-サーバーを停止するには `--kill` を付けて実行します。
+git-web を更新・再ビルドした後や、表示がおかしいときは `--reboot` を使ってください。再ビルドしただけでは、古い API と新しい画面が混在します。
 
-```
-./bin/git-web --kill
-```
+サーバーが応答せず `--reboot` や `--kill` が失敗する場合は、`--force`（`-f`）を付けると強制終了します（ADR 0065 参照）。
 
 別のリポジトリを開くには、そのリポジトリで実行するか、URL の `repo` クエリに絶対パスを指定します（ADR 0063 参照）。
 
@@ -127,7 +129,7 @@ make fmt       # フォーマット適用
 make fmt-check # フォーマット検査
 make typecheck # 型チェック
 make check     # lint + fmt-check + build + typecheck + test
-make serve     # ビルド後 ./bin/git-web を実行 (停止は ./bin/git-web --kill)
+make serve     # ビルド後 ./bin/git-web --reboot を実行 (停止は ./bin/git-web --kill)
 make clean     # ビルド成果物とローカルキャッシュを削除
 ```
 
@@ -142,7 +144,7 @@ front は Vite の dev サーバーから起動し、`/api` リクエストは 1
 ./bin/pnpm build
 
 # api を起動 (バックグラウンドで動く)
-./bin/git-web
+./bin/git-web --reboot
 
 # front dev サーバー (api の 27906 番にプロキシ)
 ./bin/pnpm --filter @git-web/front dev
