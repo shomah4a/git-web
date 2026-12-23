@@ -149,6 +149,9 @@ async function handleRequest(
   try {
     const response = await handler(request)
     const headers = response.headers ?? {}
+    if (response.afterResponse !== undefined) {
+      res.once('close', response.afterResponse)
+    }
     res.writeHead(response.status, { ...headers })
     res.end(response.body)
   } catch (err) {

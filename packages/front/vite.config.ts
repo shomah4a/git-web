@@ -9,10 +9,8 @@ import { defineConfig } from 'vite'
  * を起動する (ADR 0013)。vite はビルドのみを担当する。
  *
  * `pnpm --filter @git-web/front dev` を直接叩いた場合の dev サーバー設定は
- * 将来 HMR を必要としたときのために残している。bin/git-web は通常 OS 自動
- * 割当ポートで起動するため (ADR 0044)、dev でプロキシを利用する場合は
- * `PORT=47906 ./bin/git-web` と明示して起動し、下記 proxy target の
- * ポート番号を合わせること。
+ * 将来 HMR を必要としたときのために残している。`/api` は `git web` で起動した
+ * 常駐サーバーの既定のポート (ADR 0064) にプロキシする。
  */
 export default defineConfig({
   plugins: [vue()],
@@ -22,7 +20,7 @@ export default defineConfig({
     strictPort: true,
     proxy: {
       '/api': {
-        target: 'http://127.0.0.1:47906',
+        target: 'http://127.0.0.1:27906',
         changeOrigin: false,
       },
     },

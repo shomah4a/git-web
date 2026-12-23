@@ -28,6 +28,8 @@ export type HttpResponse = {
   readonly status: number
   readonly headers?: Readonly<Record<string, string>>
   readonly body: string | Uint8Array
+  /** 応答の送信が終わった後 (接続が切れた場合を含む) に呼ばれる処理 (ADR 0064) */
+  readonly afterResponse?: () => void
 }
 
 export type Handler = (req: HttpRequest) => Promise<HttpResponse> | HttpResponse

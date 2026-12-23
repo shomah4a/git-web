@@ -6,6 +6,8 @@
 
 ## コンテキスト
 
+> 補遺: サーバーはバックグラウンドで動き、停止は `git web --kill` で行うようになった。graceful shutdown を行わない方針は維持している ([ADR 0064](0064-shared-daemon.md))。
+
 `bin/git-web` の SIGINT / SIGTERM ハンドラは ADR 0044 導入以前から `await started.close()` を行うことで graceful shutdown を試みていた。
 
 しかし `node:http.Server.close()` は idle な keep-alive 接続が残っている限り callback を発火しない。ブラウザで SPA を開いたまま Ctrl-C を押すと、ブラウザが握っている idle keep-alive 接続が原因で `close()` が永遠に resolve せず、SIGINT ハンドラが登録されているため Node のデフォルト終了も起きず、プロセスが Ctrl-C で落ちない状態となっていた。

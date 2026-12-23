@@ -6,6 +6,8 @@
 
 ## 文脈
 
+> 補遺: 既定のポートは 27906 になり、`bin/git-web` は常駐サーバーを起動するコマンドになった ([ADR 0064](0064-shared-daemon.md))。
+
 前回セッション終了時点で `make serve` が `pnpm --filter @git-web/front dev` (vite dev) のみを起動しており、vite proxy が `127.0.0.1:3000` 決め打ちで api サーバーを参照していた。api を別途起動しないと `/api/*` が ECONNREFUSED になり、セッションを跨ぐと何が動くのか分からなくなる (前回 handover Task #21)。
 
 選択肢を検討した:

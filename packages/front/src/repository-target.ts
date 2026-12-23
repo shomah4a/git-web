@@ -10,7 +10,10 @@ import type { LocationQuery } from 'vue-router'
 import { useRoute } from 'vue-router'
 
 export type RepositoryTarget = {
-  /** リポジトリの絶対パス。null の場合は API の既定のリポジトリ */
+  /**
+   * リポジトリの絶対パス。null は URL に指定がないことを表す。
+   * その場合 App.vue は画面を描画せず、API も呼ばない (ADR 0064)
+   */
   readonly repo: string | null
 }
 

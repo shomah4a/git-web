@@ -26,7 +26,7 @@ export class DomainError extends Error {
  *
  * - message 文字列は従来の互換性のため `not a git repository: ${cwd}`
  *   形式を維持する
- * - start() の事前チェックと、`repo` クエリの解決 (ADR 0063) で投げられる
+ * - `git web` の実行時の確認と、`repo` クエリの解決 (ADR 0063) で投げられる
  * - 元の git CLI エラーを cause に保持して原因の追跡を可能にする
  */
 export class NotAGitRepositoryError extends DomainError {
@@ -41,7 +41,7 @@ export class NotAGitRepositoryError extends DomainError {
 /**
  * `repo` クエリ値の形式が不正であることを表す例外 (ADR 0063)。
  *
- * 絶対パスでない、制御文字を含む、長さ超過などの場合に投げられる。
+ * 指定がない、絶対パスでない、制御文字を含む、長さ超過などの場合に投げられる。
  * controller の error-mapper で 400 にマップされる。
  */
 export class InvalidRepositoryPathError extends DomainError {

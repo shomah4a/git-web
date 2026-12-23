@@ -22,6 +22,10 @@ const execFileAsync = promisify(execFile)
 let repoDir: string
 let server: StartedServer
 
+function repoQuery(): string {
+  return new URLSearchParams({ repo: repoDir }).toString()
+}
+
 async function runGit(cwd: string, args: ReadonlyArray<string>): Promise<void> {
   await execFileAsync('git', [...args], {
     cwd,
@@ -58,7 +62,7 @@ beforeAll(async () => {
   // 確認するため)
   await writeFile(join(repoDir, 'README.md'), '# test\n\nmodified in worktree\n')
 
-  server = await start({ cwd: repoDir })
+  server = await start({ instanceId: 'test', onShutdown: () => undefined })
 })
 
 afterAll(async () => {
@@ -68,7 +72,7 @@ afterAll(async () => {
 
 describe('GET /api/blob (integration)', () => {
   it('rev クエリなしは worktree の内容を返す', async () => {
-    const res = await fetch(`${server.url}/api/blob?path=README.md`)
+    const res = await fetch(`${server.url}/api/blob?${repoQuery()}&path=README.md`)
 
     expect(res.status).toBe(200)
     const body: unknown = await res.json()
@@ -90,7 +94,7 @@ describe('GET /api/blob (integration)', () => {
   })
 
   it('rev=HEAD は HEAD の内容を返す (worktree の変更は含まれない)', async () => {
-    const res = await fetch(`${server.url}/api/blob?path=README.md&rev=HEAD`)
+    const res = await fetch(`${server.url}/api/blob?${repoQuery()}&path=README.md&rev=HEAD`)
 
     expect(res.status).toBe(200)
     const body: unknown = await res.json()
@@ -107,7 +111,7 @@ describe('GET /api/blob (integration)', () => {
   })
 
   it('NUL バイトを含むファイルは binary: true, content: "" で返る', async () => {
-    const res = await fetch(`${server.url}/api/blob?path=image.bin&rev=HEAD`)
+    const res = await fetch(`${server.url}/api/blob?${repoQuery()}&path=image.bin&rev=HEAD`)
 
     expect(res.status).toBe(200)
     const body: unknown = await res.json()
@@ -115,17 +119,17 @@ describe('GET /api/blob (integration)', () => {
   })
 
   it('存在しないパスは 404', async () => {
-    const res = await fetch(`${server.url}/api/blob?path=does-not-exist.txt`)
+    const res = await fetch(`${server.url}/api/blob?${repoQuery()}&path=does-not-exist.txt`)
     expect(res.status).toBe(404)
   })
 
   it('存在しないパス + rev も 404', async () => {
-    const res = await fetch(`${server.url}/api/blob?path=ghost.ts&rev=HEAD`)
+    const res = await fetch(`${server.url}/api/blob?${repoQuery()}&path=ghost.ts&rev=HEAD`)
     expect(res.status).toBe(404)
   })
 
   it('サブディレクトリ配下のファイルは rev=HEAD で取得できる', async () => {
-    const res = await fetch(`${server.url}/api/blob?path=src/inner.ts&rev=HEAD`)
+    const res = await fetch(`${server.url}/api/blob?${repoQuery()}&path=src/inner.ts&rev=HEAD`)
 
     expect(res.status).toBe(200)
     const body: unknown = await res.json()
@@ -142,27 +146,29 @@ describe('GET /api/blob (integration)', () => {
     // git show HEAD:src だと tree listing を 200 で返してしまう事故が起きる
     // ので、本エンドポイントが cat-file blob を使っていることの回帰テストを
     // 兼ねる (ADR 0016)
-    const res = await fetch(`${server.url}/api/blob?path=src&rev=HEAD`)
+    const res = await fetch(`${server.url}/api/blob?${repoQuery()}&path=src&rev=HEAD`)
     expect(res.status).toBe(404)
   })
 
   it('存在しないサブパスも 404', async () => {
-    const res = await fetch(`${server.url}/api/blob?path=nope/sub/file.ts&rev=HEAD`)
+    const res = await fetch(`${server.url}/api/blob?${repoQuery()}&path=nope/sub/file.ts&rev=HEAD`)
     expect(res.status).toBe(404)
   })
 
   it('path クエリが無い場合は 400', async () => {
-    const res = await fetch(`${server.url}/api/blob`)
+    const res = await fetch(`${server.url}/api/blob?${repoQuery()}`)
     expect(res.status).toBe(400)
   })
 
   it('.. segment を含む path は 400', async () => {
-    const res = await fetch(`${server.url}/api/blob?path=${encodeURIComponent('../etc/passwd')}`)
+    const res = await fetch(
+      `${server.url}/api/blob?${repoQuery()}&path=${encodeURIComponent('../etc/passwd')}`,
+    )
     expect(res.status).toBe(400)
   })
 
   it('rev=<空文字> は 400', async () => {
-    const res = await fetch(`${server.url}/api/blob?path=README.md&rev=`)
+    const res = await fetch(`${server.url}/api/blob?${repoQuery()}&path=README.md&rev=`)
     expect(res.status).toBe(400)
   })
 
@@ -170,13 +176,13 @@ describe('GET /api/blob (integration)', () => {
     // ADR 0018 で main / ブランチ名は許可されたため、
     // 明示的に拒否される形を使う
     const res = await fetch(
-      `${server.url}/api/blob?path=README.md&rev=${encodeURIComponent('HEAD;')}`,
+      `${server.url}/api/blob?${repoQuery()}&path=README.md&rev=${encodeURIComponent('HEAD;')}`,
     )
     expect(res.status).toBe(400)
   })
 
   it('未知拡張子のファイルは language: null', async () => {
-    const res = await fetch(`${server.url}/api/blob?path=a.txt&rev=HEAD`)
+    const res = await fetch(`${server.url}/api/blob?${repoQuery()}&path=a.txt&rev=HEAD`)
     expect(res.status).toBe(200)
     const body: unknown = await res.json()
     expect(body).toMatchObject({ language: null })

@@ -3,43 +3,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { Logger } from './registry.js'
-import {
-  REGISTRY_FILE_NAME,
-  createNodeRegistryIO,
-  nodeHttpCheck,
-  resolveRegistryDir,
-} from './registry-io-node.js'
+import { REGISTRY_FILE_NAME, createNodeRegistryIO, nodeHttpCheck } from './registry-io-node.js'
 
 function makeLogger(): Logger {
   return { warn: (): void => {} }
 }
-
-describe('resolveRegistryDir', () => {
-  it('XDG_STATE_HOME が定義されていればそちらを使う', () => {
-    const dir = resolveRegistryDir({ XDG_STATE_HOME: '/custom/state' }, 'linux', '/home/user')
-    expect(dir).toBe('/custom/state/git-web')
-  })
-
-  it('XDG_STATE_HOME が空文字列なら fallback を使う', () => {
-    const dir = resolveRegistryDir({ XDG_STATE_HOME: '' }, 'linux', '/home/user')
-    expect(dir).toBe('/home/user/.local/state/git-web')
-  })
-
-  it('Windows かつ LOCALAPPDATA があればそちらを使う', () => {
-    const dir = resolveRegistryDir(
-      { LOCALAPPDATA: 'C:\\Users\\u\\AppData\\Local' },
-      'win32',
-      'C:\\Users\\u',
-    )
-    expect(dir).toContain('git-web')
-    expect(dir).toContain('Local')
-  })
-
-  it('XDG 未設定かつ非 Windows なら ~/.local/state/git-web', () => {
-    const dir = resolveRegistryDir({}, 'darwin', '/Users/u')
-    expect(dir).toBe('/Users/u/.local/state/git-web')
-  })
-})
 
 describe('createNodeRegistryIO (統合)', () => {
   let tmpDir: string

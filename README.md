@@ -59,34 +59,35 @@ monorepo (pnpm workspace) 3 パッケージ + ローカル pnpm ラッパー:
 ./bin/git-web
 ```
 
-起動後、OS が割り当てた空きポートで待ち受け、URL を標準出力に表示してブラウザを自動で開きます。同一リポジトリですでに `git-web` が起動中の場合は新しいプロセスを立てず、既存インスタンスの URL を表示してブラウザを開きます（ADR 0044 参照）。
+サーバーがバックグラウンドで起動し、実行したリポジトリをブラウザで開きます。サーバーは全リポジトリで 1 つです（ADR 0064 参照）。
 
 ```
-git-web listening on http://127.0.0.1:46733
-target repository: /home/user/some-repo
+git-web: http://127.0.0.1:27906/?repo=/home/user/some-repo
+run "git web --kill" to stop the server
 ```
 
-同じリポジトリで `git web` を再実行した場合:
+実行するたびにサーバーを再起動するので、git-web を再ビルドした後はもう一度実行すれば反映されます。URL は変わらないため、他のリポジトリを開いているタブもそのまま使えます。
+
+サーバーを停止するには `--kill` を付けて実行します。
 
 ```
-git-web already running for this repository: http://127.0.0.1:46733
-target repository: /home/user/some-repo
-existing pid: 12345
+./bin/git-web --kill
 ```
 
-複数のリポジトリで並行に起動できます（ポートは衝突しません）。待ち受けポートを固定したい場合（dev サーバーのプロキシ先など）は `PORT` 環境変数を明示指定してください。
+別のリポジトリを開くには、そのリポジトリで実行するか、URL の `repo` クエリに絶対パスを指定します（ADR 0063 参照）。
+
+ポートは 27906 です。変更する場合は `PORT` 環境変数を指定します。停止するときも同じ値を指定してください。
 
 ```
-PORT=47906 ./bin/git-web
+PORT=28000 ./bin/git-web
+PORT=28000 ./bin/git-web --kill
 ```
 
-起動中の git-web で別のリポジトリを開くには、URL の `repo` クエリに絶対パスを指定します（ADR 0063 参照）。省略すると、起動したリポジトリを表示します。
+`PORT` が他の用途で設定されている環境でも、そのポートで起動します。
 
-```
-http://127.0.0.1:46733/?repo=/home/user/another-repo
-```
+サーバーのログは `$XDG_STATE_HOME/git-web/server-<ポート>.log`（デフォルト `~/.local/state/git-web/`）に出力されます。
 
-稼働中のインスタンス情報は `$XDG_STATE_HOME/git-web/instances.json`（デフォルト `~/.local/state/git-web/instances.json`）に記録されます。
+以前のバージョン（リポジトリごとにサーバーを起動する方式）のサーバーが動いている場合は、起動した端末で停止してください。`--kill` では停止しません。
 
 ### 接続の制限
 
@@ -126,22 +127,24 @@ make fmt       # フォーマット適用
 make fmt-check # フォーマット検査
 make typecheck # 型チェック
 make check     # lint + fmt-check + build + typecheck + test
-make serve     # ビルド後 ./bin/git-web を起動
+make serve     # ビルド後 ./bin/git-web を実行 (停止は ./bin/git-web --kill)
 make clean     # ビルド成果物とローカルキャッシュを削除
 ```
 
 ### 開発時 (dev サーバー + API)
 
-front は Vite の dev サーバーから起動し、`/api` リクエストは 127.0.0.1:47906 の api サーバーにプロキシされます（`vite.config.ts` の proxy 設定）。dev 時は以下の 2 プロセスを並走させます。
+> 現在、この手順では `/api` が 403 になり動作しません。api サーバーの Host 検査が dev サーバーのポートを許可しないためです。`make serve` を使ってください。
+
+front は Vite の dev サーバーから起動し、`/api` リクエストは 127.0.0.1:27906 の api サーバーにプロキシされます（`vite.config.ts` の proxy 設定）。
 
 ```
 # 事前にビルド (common + api が必要)
 ./bin/pnpm build
 
-# ターミナル 1: api をポート 47906 で起動
-PORT=47906 ./bin/git-web
+# api を起動 (バックグラウンドで動く)
+./bin/git-web
 
-# ターミナル 2: front dev サーバー (api の 47906 番にプロキシ)
+# front dev サーバー (api の 27906 番にプロキシ)
 ./bin/pnpm --filter @git-web/front dev
 ```
 

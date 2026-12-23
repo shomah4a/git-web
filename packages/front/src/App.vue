@@ -27,6 +27,14 @@ const isRouterReady = ref(false)
 const repositoryTarget = computed(() => readRepositoryTarget(route.query))
 
 /**
+ * URL に対象リポジトリの指定がない (ADR 0064)。
+ * 初回の遷移が完了するまでは判断できないため false とする。
+ */
+const isRepositoryMissing = computed(
+  () => isRouterReady.value && repositoryTarget.value.repo === null,
+)
+
+/**
  * worktree 一覧 (ADR 0055)。
  *
  * ヘッダの HEAD / branch 表示を URL の `wt` クエリに追従させるために保持する。
@@ -182,7 +190,7 @@ async function loadRepository(target: RepositoryTarget): Promise<void> {
 }
 
 watch([isRouterReady, () => repositoryTarget.value.repo], ([ready]) => {
-  if (ready) {
+  if (ready && repositoryTarget.value.repo !== null) {
     void loadRepository(repositoryTarget.value)
   }
 })
@@ -215,14 +223,14 @@ onBeforeUnmount(() => {
             </template>
           </dd>
         </dl>
-        <p v-else class="repo-info-loading">loading...</p>
+        <p v-else class="repo-info-loading">{{ isRepositoryMissing ? '' : 'loading...' }}</p>
         <ThemeSwitcher
           :model-value="themeStore.theme.value"
           @update:model-value="themeStore.setTheme"
         />
       </div>
 
-      <nav class="view-tabs">
+      <nav v-if="!isRepositoryMissing" class="view-tabs">
         <router-link
           class="view-tab"
           :to="{ path: '/', query: withRepository(repositoryTarget) }"
@@ -265,12 +273,19 @@ onBeforeUnmount(() => {
     </header>
 
     <div :class="{ 'content-area': !isFullWidthRoute }">
-      <router-view :key="repositoryTarget.repo ?? ''" />
+      <p v-if="isRepositoryMissing" class="repository-missing">
+        表示するリポジトリが指定されていません。対象のリポジトリで <code>git web</code>
+        を実行してください。
+      </p>
+      <router-view v-else-if="repositoryTarget.repo !== null" :key="repositoryTarget.repo" />
     </div>
   </main>
 </template>
 
 <style scoped>
+.repository-missing {
+  margin: 2rem 0;
+}
 main {
   font-family: system-ui, sans-serif;
   padding: 0 1rem;
