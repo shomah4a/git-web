@@ -10,7 +10,7 @@
  *   [::1]:<実際のポート> 以外は 403 で拒否する
  * - ADR 0063: Sec-Fetch-Site ヘッダを検査し、他サイトのページを発信元とする
  *   リクエストを 403 で拒否する。git の実行を伴う GET も対象に含める。
- *   Sec-Fetch-Dest ヘッダも検査し、画面に描画された Markdown などが
+ *   Sec-Fetch-Dest / Sec-Fetch-Mode ヘッダも検査し、画面に描画された Markdown などが
  *   画像やフォームとして API を呼ぶことも拒否する
  * - ADR 0059: 状態変更系メソッド (POST 等) のみ Origin ヘッダを検査し
  *   (CSRF 対策)、自オリジン以外および欠落は 403 (fail-closed)。さらに
@@ -104,7 +104,10 @@ async function handleRequest(
   // ADR 0063: 他サイトのページを発信元とするリクエストの拒否
   if (
     !isFetchSiteAllowed(req.headers['sec-fetch-site'], pathname) ||
-    !isFetchDestAllowed(req.headers['sec-fetch-dest'], pathname)
+    !isFetchUsageAllowed(
+      { dest: req.headers['sec-fetch-dest'], mode: req.headers['sec-fetch-mode'] },
+      pathname,
+    )
   ) {
     res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' })
     res.end(FORBIDDEN_FETCH_MESSAGE)
@@ -226,26 +229,35 @@ export function isFetchSiteAllowed(
   return secFetchSite === 'none' && !isApiPath(pathname)
 }
 
+type FetchMetadataHeader = string | ReadonlyArray<string> | undefined
+
 /**
- * Sec-Fetch-Dest ヘッダの値から、API の呼び出し方を許可するかを判定する
+ * Sec-Fetch-Dest / Sec-Fetch-Mode ヘッダの値から、API の呼び出し方を許可するかを判定する
  * 純粋関数 (ADR 0063)。
  *
  * 閲覧中のリポジトリの Markdown に書かれた `<img>` やフォームは git-web の
  * 画面が発信元になり、Sec-Fetch-Site では区別できない。
  *
- * - empty: スクリプトからの fetch。許可する
+ * - empty: スクリプトからの fetch。許可する。ただし `<a download>` のクリックも
+ *   仕様上 empty になるため、mode が navigate のものは拒否する
  * - image: 画像を返す API のみ許可する
  * - それ以外 (document など): 拒否する
  * - ヘッダなし: curl や CLI など。許可する
  */
-export function isFetchDestAllowed(
-  secFetchDest: string | ReadonlyArray<string> | undefined,
+export function isFetchUsageAllowed(
+  headers: { readonly dest: FetchMetadataHeader; readonly mode: FetchMetadataHeader },
   pathname: string,
 ): boolean {
-  if (!isApiPath(pathname) || secFetchDest === undefined || secFetchDest === 'empty') {
+  if (!isApiPath(pathname)) {
     return true
   }
-  return secFetchDest === 'image' && IMAGE_API_PATHS.has(pathname)
+  if (headers.mode === 'navigate') {
+    return false
+  }
+  if (headers.dest === undefined || headers.dest === 'empty') {
+    return true
+  }
+  return headers.dest === 'image' && IMAGE_API_PATHS.has(pathname)
 }
 
 /**

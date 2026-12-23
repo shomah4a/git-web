@@ -12,7 +12,7 @@ import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:f
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { promisify } from 'node:util'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { start, type StartedServer } from './main.js'
 
 const execFileAsync = promisify(execFile)
@@ -34,6 +34,9 @@ async function runGit(cwd: string, args: ReadonlyArray<string>): Promise<string>
     cwd,
     env: {
       ...process.env,
+      // 実行者の git 設定 (safe.bareRepository など) に結果を左右させない
+      GIT_CONFIG_GLOBAL: '/dev/null',
+      GIT_CONFIG_NOSYSTEM: '1',
       GIT_AUTHOR_NAME: 'test',
       GIT_AUTHOR_EMAIL: 'test@example.com',
       GIT_AUTHOR_DATE: COMMIT_DATE,
@@ -370,22 +373,28 @@ describe('repo クエリによる対象リポジトリの指定', () => {
 describe('設定にコマンドを含むリポジトリ', () => {
   let markerPath: string
   let commandPath: string
+  let trapDir: string
 
   beforeAll(async () => {
     markerPath = join(baseDir, 'command-executed')
     commandPath = join(baseDir, 'fsmonitor.sh')
     await writeFile(commandPath, `#!/bin/sh\ntouch "${markerPath}"\nexit 1\n`)
     await chmod(commandPath, 0o755)
-  })
 
-  it('cross-site のリクエストは 403 になり設定内のコマンドを実行しない', async () => {
-    const trapDir = join(baseDir, 'trap')
+    trapDir = join(baseDir, 'trap')
     await mkdir(trapDir)
     await runGit(trapDir, ['init', '-q', '-b', 'main'])
     await writeFile(join(trapDir, 'a.txt'), 'a\n')
     await runGit(trapDir, ['add', 'a.txt'])
     await runGit(trapDir, ['commit', '-q', '-m', 'initial'])
     await runGit(trapDir, ['config', 'core.fsmonitor', commandPath])
+  })
+
+  afterEach(async () => {
+    await rm(markerPath, { force: true })
+  })
+
+  it('cross-site のリクエストは 403 になり設定内のコマンドを実行しない', async () => {
     const url = `${mainServer.url}${withRepo('/api/worktree', trapDir)}`
 
     const rejected = await fetch(url, { headers: { 'sec-fetch-site': 'cross-site' } })
@@ -396,14 +405,12 @@ describe('設定にコマンドを含むリポジトリ', () => {
     const accepted = await fetch(url, { headers: { 'sec-fetch-site': 'same-origin' } })
     expect(accepted.status).toBe(200)
     expect(existsSync(markerPath)).toBe(true)
-    await rm(markerPath)
   })
 
   it('Markdown の <img> と同じ形で届いた API 呼び出しは 403 になり設定内のコマンドを実行しない', async () => {
-    const res = await fetch(
-      `${mainServer.url}${withRepo('/api/worktree', join(baseDir, 'trap'))}`,
-      { headers: { 'sec-fetch-site': 'same-origin', 'sec-fetch-dest': 'image' } },
-    )
+    const res = await fetch(`${mainServer.url}${withRepo('/api/worktree', trapDir)}`, {
+      headers: { 'sec-fetch-site': 'same-origin', 'sec-fetch-dest': 'image' },
+    })
     expect(res.status).toBe(403)
     expect(existsSync(markerPath)).toBe(false)
   })
@@ -433,7 +440,6 @@ describe('設定にコマンドを含むリポジトリ', () => {
     // 自動取得を止めていない git ではコマンドが動く。上の検証が空振りでないことの確認
     await expect(runGit(partialDir, ['cat-file', 'blob', 'HEAD:icon.svg'])).rejects.toThrow()
     expect(existsSync(markerPath)).toBe(true)
-    await rm(markerPath)
   })
 
   it('リポジトリに含まれる bare 形式のディレクトリは 404 になり設定内のコマンドを実行しない', async () => {

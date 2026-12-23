@@ -30,7 +30,7 @@ monorepo (pnpm workspace) 3 パッケージ + ローカル pnpm ラッパー:
 ## 必要環境
 
 - Node.js 22 以上（corepack 同梱）
-- git CLI
+- git CLI 2.45 以上（これより古いと、リポジトリの設定に仕込まれたコマンドの実行を防ぐ仕組みの一部が働きません。ADR 0063 参照）
 - 動作確認環境: Linux / WSL2。macOS は未検証だが動くはず。Windows ネイティブは対象外。
 
 ## セットアップ

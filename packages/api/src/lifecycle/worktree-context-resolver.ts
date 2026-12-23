@@ -31,15 +31,15 @@ export type WorktreeContextResolver = {
   resolve(wtName: string | null): Promise<WorktreeContext | null>
 
   /**
-   * default worktree (= 起動時 cwd に対応する worktree)。
-   * 起動時に必ず resolve できることを保証する (起動時 fail-fast)。
+   * default worktree (= 対象リポジトリとして指定された worktree、ADR 0063)。
+   * `git worktree list` に見つからなければ例外を投げる。
    */
   getDefault(): Promise<WorktreeContext>
 }
 
 export type WorktreeContextResolverDeps = {
   readonly service: WorktreesListService
-  /** 起動時 cwd の realpath。default の同定に使う */
+  /** 対象リポジトリとして指定された worktree の realpath。default の同定に使う */
   readonly defaultWorktreePath: string
   /** Date.now 相当。テスト時に注入する */
   readonly now: () => number

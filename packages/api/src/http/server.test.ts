@@ -5,8 +5,8 @@ import type { Route } from './router.js'
 import {
   close,
   createApiServer,
-  isFetchDestAllowed,
   isFetchSiteAllowed,
+  isFetchUsageAllowed,
   isHostAllowed,
   isOriginAllowed,
   isStateChangingMethod,
@@ -554,21 +554,26 @@ describe('isFetchSiteAllowed', () => {
   })
 })
 
-describe('isFetchDestAllowed', () => {
+describe('isFetchUsageAllowed', () => {
   it.each([
-    ['empty', '/api/worktree', true],
-    ['empty', '/api/blob/raw', true],
-    ['image', '/api/worktree', false],
-    ['image', '/api/blob/raw', true],
-    ['document', '/api/reviews', false],
-    ['document', '/api/blob/raw', false],
-    ['iframe', '/api/blob/raw', false],
-    ['document', '/', true],
-    ['script', '/assets/index.js', true],
-    [undefined, '/api/worktree', true],
-  ])('Sec-Fetch-Dest が %s のとき %s の許可判定は %s になる', (dest, pathname, expected) => {
-    expect(isFetchDestAllowed(dest, pathname)).toBe(expected)
-  })
+    ['empty', 'cors', '/api/worktree', true],
+    ['empty', 'cors', '/api/blob/raw', true],
+    ['empty', 'navigate', '/api/worktree', false],
+    ['empty', 'navigate', '/api/blob/raw', false],
+    ['image', 'no-cors', '/api/worktree', false],
+    ['image', 'no-cors', '/api/blob/raw', true],
+    ['document', 'navigate', '/api/reviews', false],
+    ['document', 'navigate', '/api/blob/raw', false],
+    ['iframe', 'navigate', '/api/blob/raw', false],
+    ['document', 'navigate', '/', true],
+    ['script', 'cors', '/assets/index.js', true],
+    [undefined, undefined, '/api/worktree', true],
+  ])(
+    'Sec-Fetch-Dest が %s で Sec-Fetch-Mode が %s のとき %s の許可判定は %s になる',
+    (dest, mode, pathname, expected) => {
+      expect(isFetchUsageAllowed({ dest, mode }, pathname)).toBe(expected)
+    },
+  )
 })
 
 describe('Sec-Fetch-Site と Sec-Fetch-Dest の検査', () => {
