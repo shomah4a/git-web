@@ -1,5 +1,5 @@
 /**
- * 常駐サーバーの起動と停止 (ADR 0064)。
+ * 常駐サーバーの起動と停止 (ADR 0064 / 0065)。
  *
  * 通信、プロセス起動、時刻は DaemonIO として受け取る。Node への結線は
  * daemon-io-node.ts が担う。
@@ -38,6 +38,8 @@ export type SpawnedServer = {
 export type DaemonIO = {
   probe(port: number): Promise<PortState>
   requestShutdown(port: number): Promise<void>
+  /** port の git-web サーバーと確認できたプロセスを強制終了する。見つからなければ false */
+  forceKill(port: number): Promise<boolean>
   spawnServer(port: number): Promise<SpawnedServer>
   sleep(ms: number): Promise<void>
   /** 経過時間の計測に使う単調増加の時刻 [ms] */
@@ -51,15 +53,11 @@ export type DaemonIO = {
  */
 export async function stopDaemon(io: DaemonIO, port: number): Promise<'stopped' | 'not-running'> {
   const initial = await probeUntilResponsive(io, port)
-  switch (initial.kind) {
-    case 'free':
-      return 'not-running'
-    case 'occupied':
-      throw new Error(`port ${port.toString()} is in use by another program`)
-    case 'unresponsive':
-      throw new Error(`port ${port.toString()} is in use, but the program is not responding`)
-    case 'git-web':
-      break
+  if (initial.kind === 'free') {
+    return 'not-running'
+  }
+  if (initial.kind !== 'git-web') {
+    throw createUnavailableError(port, initial.kind)
   }
 
   await io.requestShutdown(port)
@@ -77,15 +75,78 @@ export async function stopDaemon(io: DaemonIO, port: number): Promise<'stopped' 
 }
 
 /**
+ * port で動いている git-web を強制終了する。応答しないサーバーのためのもの。
+ *
+ * git-web のサーバーと確認できるプロセスがなければ、何も止めない。
+ */
+export async function forceStopDaemon(
+  io: DaemonIO,
+  port: number,
+): Promise<'stopped' | 'not-running'> {
+  if (!(await io.forceKill(port))) {
+    const state = await io.probe(port)
+    if (state.kind === 'free') {
+      return 'not-running'
+    }
+    if (state.kind === 'git-web') {
+      // PID を記録しない以前のバージョンや、記録が失われた場合
+      throw new Error(
+        `git-web on port ${port.toString()} is responding, but its process was not found. ` +
+          'Run the command without --force',
+      )
+    }
+    throw new Error(`port ${port.toString()} is in use, but no git-web process to kill was found`)
+  }
+
+  const stopped = await waitUntil(io, async () => {
+    const state = await io.probe(port)
+    // 強制終了したサーバーは応答しない。応答があれば、並行して実行された
+    // 別の git web が起動したサーバーである
+    return state.kind === 'free' || state.kind === 'git-web'
+  })
+  if (!stopped) {
+    throw new Error(`port ${port.toString()} is still in use after killing git-web`)
+  }
+  return 'stopped'
+}
+
+/**
+ * port で git-web が動いていなければ起動する。動いていればそのまま使う。
+ */
+export async function ensureDaemon(io: DaemonIO, port: number): Promise<'started' | 'reused'> {
+  const state = await probeUntilResponsive(io, port)
+  if (state.kind === 'git-web') {
+    return 'reused'
+  }
+  if (state.kind !== 'free') {
+    throw createUnavailableError(port, state.kind)
+  }
+  await startDaemon(io, port)
+  return 'started'
+}
+
+/**
  * port で動いている git-web を停止し、新しいサーバーを起動する。
- * サーバーが応答できる状態になってから戻る。
+ *
+ * @param stop 停止の方法。stopDaemon または forceStopDaemon
+ */
+export async function restartDaemon(
+  io: DaemonIO,
+  port: number,
+  stop: typeof stopDaemon,
+): Promise<'restarted' | 'started'> {
+  const stopped = await stop(io, port)
+  await startDaemon(io, port)
+  return stopped === 'stopped' ? 'restarted' : 'started'
+}
+
+/**
+ * サーバーを起動し、応答できる状態になってから戻る。
  *
  * 並行して実行された別の git web とポートを取り合った場合は、どちらの
  * サーバーでも git-web が応答すれば成功とする。
  */
-export async function restartDaemon(io: DaemonIO, port: number): Promise<void> {
-  await stopDaemon(io, port)
-
+async function startDaemon(io: DaemonIO, port: number): Promise<void> {
   let server = await io.spawnServer(port)
   const started = await waitUntil(io, async () => {
     // 起動したサーバーの状態は、ポートの確認より先に読む。後に読むと、確認の
@@ -107,6 +168,15 @@ export async function restartDaemon(io: DaemonIO, port: number): Promise<void> {
   if (!started) {
     throw new Error('git-web server did not start in time')
   }
+}
+
+function createUnavailableError(port: number, kind: 'occupied' | 'unresponsive'): Error {
+  return new Error(
+    kind === 'occupied'
+      ? `port ${port.toString()} is in use by another program`
+      : `port ${port.toString()} is in use, but the program is not responding. ` +
+          'If it is git-web, use "git web --reboot --force" or "git web --kill --force"',
+  )
 }
 
 /**
@@ -152,15 +222,31 @@ export function buildPageUrl(port: number, repoRoot: string): string {
 }
 
 /**
+ * プロセスのコマンドラインが、port で待ち受ける git-web サーバーのものかを判定する。
+ */
+export function isServerCommand(command: string, port: number): boolean {
+  return command.trimEnd().endsWith(`/git-web ${buildServeOption(port)}`)
+}
+
+/**
+ * bin/git-web をサーバーとして動かすための内部用オプション。
+ * プロセスの一覧からポートを判別できるよう、環境変数ではなく引数で渡す。
+ */
+export function buildServeOption(port: number): string {
+  return `--serve=${port.toString()}`
+}
+
+/**
  * 環境変数 PORT から待ち受けポートを読む。未指定なら DEFAULT_PORT。
  *
  * 起動と停止で同じサーバーを指す必要があるため、自動割当を意味する 0 は受け付けない。
  */
 export function readPortFromEnv(env: NodeJS.ProcessEnv): number {
   const raw = env['PORT']
-  if (raw === undefined || raw === '') {
-    return DEFAULT_PORT
-  }
+  return raw === undefined || raw === '' ? DEFAULT_PORT : parsePort(raw)
+}
+
+export function parsePort(raw: string): number {
   const port = /^\d+$/.test(raw) ? Number(raw) : Number.NaN
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw new Error(`invalid PORT: ${raw} (expected 1-65535)`)

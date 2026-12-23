@@ -1,10 +1,14 @@
 #!/usr/bin/env node
 /**
- * git-web エントリスクリプト (ADR 0064)。
+ * git-web エントリスクリプト (ADR 0064 / 0065)。
  *
- * - `git web`: 常駐サーバーを再起動し、cwd のリポジトリをブラウザで開く
+ * - `git web`: cwd のリポジトリをブラウザで開く。常駐サーバーが動いて
+ *   いなければ起動する
+ * - `git web --reboot`: 常駐サーバーを再起動してから、`git web` と同じ動作をする
  * - `git web --kill`: 常駐サーバーを停止する
- * - `--serve` は常駐サーバー自身を動かすための内部用オプションで、
+ * - `--force` (`-f`): `--reboot` / `--kill` と併用し、応答しないサーバーを
+ *   強制終了する
+ * - `--serve=<port>` は常駐サーバー自身を動かすための内部用オプションで、
  *   `git web` がバックグラウンドのプロセスに渡す
  *
  * 前提: ./bin/pnpm build 済み（packages/api/dist と
@@ -22,8 +26,8 @@ import { dirname, resolve } from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 
-const SERVE_OPTION = '--serve'
-const USAGE = 'usage: git web [--kill]'
+const SERVE_PREFIX = '--serve='
+const USAGE = 'usage: git web [--reboot [-f|--force] | --kill [-f|--force]]'
 
 const scriptPath = fileURLToPath(import.meta.url)
 const projectRoot = dirname(dirname(scriptPath))
@@ -44,14 +48,20 @@ if (!existsSync(frontDistPath)) {
 
 /**
  * @typedef {{ probe: unknown }} DaemonIO
+ * @typedef {(io: DaemonIO, port: number) => Promise<'stopped' | 'not-running'>} StopDaemon
  *
  * @type {{
  *   start: (options: { port: number; staticDir: string; instanceId: string;
  *     onShutdown: () => void }) =>
  *     Promise<{ url: string }>,
- *   restartDaemon: (io: DaemonIO, port: number) => Promise<void>,
- *   stopDaemon: (io: DaemonIO, port: number) => Promise<'stopped' | 'not-running'>,
- *   createNodeDaemonIO: (serverArgs: string[]) => DaemonIO,
+ *   ensureDaemon: (io: DaemonIO, port: number) => Promise<'started' | 'reused'>,
+ *   restartDaemon: (io: DaemonIO, port: number, stop: StopDaemon) =>
+ *     Promise<'restarted' | 'started'>,
+ *   stopDaemon: StopDaemon,
+ *   forceStopDaemon: StopDaemon,
+ *   createNodeDaemonIO: (scriptPath: string) => DaemonIO,
+ *   recordServerPid: (port: number, pid: number) => void,
+ *   parsePort: (raw: string) => number,
  *   resolveRepositoryRoot: (path: string) => Promise<string>,
  *   listRepositoryEnvNames: () => Promise<string[]>,
  *   resolveLogPath: (port: number) => string,
@@ -73,49 +83,101 @@ try {
  * @param {string[]} args
  */
 async function run(args) {
-  const [option, ...rest] = args
-  if (rest.length > 0) {
-    throw new Error(USAGE)
+  const [first, ...others] = args
+  if (first !== undefined && first.startsWith(SERVE_PREFIX) && others.length === 0) {
+    return serve(api.parsePort(first.slice(SERVE_PREFIX.length)))
   }
+
+  const { operation, force } = parseArgs(args)
   const port = api.readPortFromEnv(process.env)
-  switch (option) {
-    case undefined:
-      return openRepository(port)
-    case '--kill':
-      return kill(port)
-    case SERVE_OPTION:
-      return serve(port)
-    default:
-      throw new Error(USAGE)
+  const stop = force ? api.forceStopDaemon : api.stopDaemon
+  switch (operation) {
+    case 'open':
+      return openRepository(port, startIfNotRunning)
+    case 'reboot':
+      return openRepository(port, (io) => reboot(io, port, stop))
+    case 'kill':
+      return kill(port, stop)
   }
 }
 
 /**
- * @param {number} port
+ * @param {string[]} args
+ * @returns {{ operation: 'open' | 'reboot' | 'kill', force: boolean }}
  */
-async function openRepository(port) {
+function parseArgs(args) {
+  const options = new Set(args.map((arg) => (arg === '-f' ? '--force' : arg)))
+  const force = options.delete('--force')
+  const [option, ...rest] = options
+  if (rest.length === 0) {
+    if (option === undefined && !force) {
+      return { operation: 'open', force }
+    }
+    if (option === '--reboot') {
+      return { operation: 'reboot', force }
+    }
+    if (option === '--kill') {
+      return { operation: 'kill', force }
+    }
+  }
+  throw new Error(USAGE)
+}
+
+/**
+ * サーバーを使える状態にしてから、cwd のリポジトリをブラウザで開く。
+ *
+ * @param {number} port
+ * @param {(io: DaemonIO, port: number) => Promise<void>} prepareServer
+ */
+async function openRepository(port, prepareServer) {
   // GIT_DIR などが残っていると、cwd と関係なく 1 つのリポジトリに解決される。
   // この後に起動するサーバーにも引き継がれるため、このプロセスから取り除く
   for (const name of await api.listRepositoryEnvNames()) {
     delete process.env[name]
   }
 
-  // 失敗した場合に動いているサーバーを止めないよう、再起動より先に確認する
+  // 失敗した場合に動いているサーバーを止めないよう、サーバーの操作より先に確認する
   const repoRoot = await api.resolveRepositoryRoot(process.cwd())
 
-  await withLogPath(port, () => api.restartDaemon(createDaemonIO(), port))
+  await withLogPath(port, () => prepareServer(createDaemonIO(), port))
 
   const url = api.buildPageUrl(port, repoRoot)
   console.log(`git-web: ${url}`)
-  console.log('run "git web --kill" to stop the server')
   openBrowser(url)
 }
 
 /**
+ * @param {DaemonIO} io
  * @param {number} port
  */
-async function kill(port) {
-  const result = await withLogPath(port, () => api.stopDaemon(createDaemonIO(), port))
+async function startIfNotRunning(io, port) {
+  if ((await api.ensureDaemon(io, port)) === 'started') {
+    reportServer('started')
+  }
+}
+
+/**
+ * @param {DaemonIO} io
+ * @param {number} port
+ * @param {StopDaemon} stop
+ */
+async function reboot(io, port, stop) {
+  reportServer(await api.restartDaemon(io, port, stop))
+}
+
+/**
+ * @param {'started' | 'restarted'} result
+ */
+function reportServer(result) {
+  console.log(`git-web server ${result} (run "git web --kill" to stop)`)
+}
+
+/**
+ * @param {number} port
+ * @param {StopDaemon} stop
+ */
+async function kill(port, stop) {
+  const result = await withLogPath(port, () => stop(createDaemonIO(), port))
   console.log(
     result === 'stopped' ? 'git-web stopped' : `git-web is not running on port ${port.toString()}`,
   )
@@ -142,6 +204,7 @@ async function serve(port) {
     }
     throw err
   }
+  api.recordServerPid(port, process.pid)
   console.log(`${new Date().toISOString()} listening on ${server.url} (pid ${process.pid})`)
 }
 
@@ -163,7 +226,7 @@ async function withLogPath(port, operate) {
 }
 
 function createDaemonIO() {
-  return api.createNodeDaemonIO([scriptPath, SERVE_OPTION])
+  return api.createNodeDaemonIO(scriptPath)
 }
 
 /**
