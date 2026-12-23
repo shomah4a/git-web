@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fetchTreeCommits } from './tree-commits.js'
 
+const TARGET = { repo: null }
+
 beforeEach(() => {
   vi.restoreAllMocks()
 })
@@ -49,7 +51,7 @@ describe('fetchTreeCommits', () => {
   it('rev=null かつ path=空 のときはクエリなし', async () => {
     const calls = mockFetch([jsonResponse(200, { entries: [VALID_ENTRY] })])
 
-    await fetchTreeCommits(null, '')
+    await fetchTreeCommits(TARGET, null, '')
 
     expect(calls[0]).toBe('/api/tree-commits')
   })
@@ -57,7 +59,7 @@ describe('fetchTreeCommits', () => {
   it('rev/path 指定時は両方クエリに乗る', async () => {
     const calls = mockFetch([jsonResponse(200, { entries: [] })])
 
-    await fetchTreeCommits('HEAD', 'src')
+    await fetchTreeCommits(TARGET, 'HEAD', 'src')
 
     expect(calls[0]).toBe('/api/tree-commits?rev=HEAD&path=src')
   })
@@ -65,7 +67,7 @@ describe('fetchTreeCommits', () => {
   it('lastCommit=null のエントリを許容する', async () => {
     mockFetch([jsonResponse(200, { entries: [{ name: 'untracked.ts', lastCommit: null }] })])
 
-    const result = await fetchTreeCommits(null, '')
+    const result = await fetchTreeCommits(TARGET, null, '')
 
     expect(result).toEqual([{ name: 'untracked.ts', lastCommit: null }])
   })
@@ -73,7 +75,7 @@ describe('fetchTreeCommits', () => {
   it('200 で有効なボディなら entries を返す', async () => {
     mockFetch([jsonResponse(200, { entries: [VALID_ENTRY] })])
 
-    const result = await fetchTreeCommits('HEAD', '')
+    const result = await fetchTreeCommits(TARGET, 'HEAD', '')
 
     expect(result).toEqual([VALID_ENTRY])
   })
@@ -81,7 +83,7 @@ describe('fetchTreeCommits', () => {
   it('500 などのエラーは例外を投げる', async () => {
     mockFetch([new Response('boom', { status: 500 })])
 
-    await expect(fetchTreeCommits(null, '')).rejects.toThrow('HTTP 500')
+    await expect(fetchTreeCommits(TARGET, null, '')).rejects.toThrow('HTTP 500')
   })
 
   it('lastCommit が型不正なら例外を投げる', async () => {
@@ -91,12 +93,12 @@ describe('fetchTreeCommits', () => {
       }),
     ])
 
-    await expect(fetchTreeCommits(null, '')).rejects.toThrow('unexpected body shape')
+    await expect(fetchTreeCommits(TARGET, null, '')).rejects.toThrow('unexpected body shape')
   })
 
   it('entries が配列でないと例外を投げる', async () => {
     mockFetch([jsonResponse(200, { entries: 'oops' })])
 
-    await expect(fetchTreeCommits(null, '')).rejects.toThrow('unexpected body shape')
+    await expect(fetchTreeCommits(TARGET, null, '')).rejects.toThrow('unexpected body shape')
   })
 })

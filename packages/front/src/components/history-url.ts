@@ -8,13 +8,19 @@
  */
 
 import type { RouteLocationRaw } from 'vue-router'
+import type { RepositoryTarget } from '../repository-target.js'
+import { withRepository } from '../repository-target.js'
 
-export function buildHistoryUrl(rev: string | null, path: string): RouteLocationRaw {
+export function buildHistoryUrl(
+  target: RepositoryTarget,
+  rev: string | null,
+  path: string,
+): RouteLocationRaw {
   const query: Record<string, string> = { path }
   if (rev !== null && rev !== '' && rev !== 'HEAD') {
     query.rev = rev
   }
-  return { path: '/commits', query }
+  return { path: '/commits', query: withRepository(target, query) }
 }
 
 /**

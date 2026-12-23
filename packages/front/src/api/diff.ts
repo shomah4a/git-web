@@ -1,4 +1,6 @@
 import type { DiffFileDto, DiffFilesResponseDto } from '@git-web/common'
+import type { RepositoryTarget } from '../repository-target.js'
+import { buildApiUrl } from './build-api-url.js'
 
 /**
  * diff API 呼び出しのクライアント層。
@@ -20,8 +22,11 @@ export type DiffRangeQuery = {
 /**
  * GET /api/diff/files を呼んでファイル一覧を取得する。
  */
-export async function fetchDiffFiles(range: DiffRangeQuery = {}): Promise<DiffFilesResponseDto> {
-  const url = buildUrl('/api/diff/files', range)
+export async function fetchDiffFiles(
+  target: RepositoryTarget,
+  range: DiffRangeQuery = {},
+): Promise<DiffFilesResponseDto> {
+  const url = buildApiUrl(target, '/api/diff/files', range)
   const response = await fetch(url)
   if (!response.ok) {
     throw new Error(`/api/diff/files returned HTTP ${response.status.toString()}`)
@@ -39,10 +44,11 @@ export async function fetchDiffFiles(range: DiffRangeQuery = {}): Promise<DiffFi
  * サーバーが 404 を返した場合は null を返す (呼び出し側で UI を出す)。
  */
 export async function fetchDiffFile(
+  target: RepositoryTarget,
   path: string,
   range: DiffRangeQuery = {},
 ): Promise<DiffFileDto | null> {
-  const url = buildUrl('/api/diff/file', { ...range, path })
+  const url = buildApiUrl(target, '/api/diff/file', { ...range, path })
   const response = await fetch(url)
   if (response.status === 404) {
     return null
@@ -55,17 +61,6 @@ export async function fetchDiffFile(
     throw new Error('/api/diff/file returned unexpected body shape')
   }
   return data
-}
-
-function buildUrl(basePath: string, params: Readonly<Record<string, string | undefined>>): string {
-  const searchParams = new URLSearchParams()
-  for (const [key, value] of Object.entries(params)) {
-    if (value !== undefined) {
-      searchParams.set(key, value)
-    }
-  }
-  const query = searchParams.toString()
-  return query === '' ? basePath : `${basePath}?${query}`
 }
 
 // ---------- 型ガード ----------

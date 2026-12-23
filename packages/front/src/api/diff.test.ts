@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fetchDiffFile, fetchDiffFiles } from './diff.js'
 
+const TARGET = { repo: null }
+
 beforeEach(() => {
   vi.restoreAllMocks()
 })
@@ -79,7 +81,7 @@ describe('fetchDiffFiles', () => {
   it('from/to無しなら /api/diff/files を呼ぶ', async () => {
     const calls = mockFetch([jsonResponse(200, { files: [VALID_SUMMARY] })])
 
-    const result = await fetchDiffFiles()
+    const result = await fetchDiffFiles(TARGET)
 
     expect(calls).toEqual(['/api/diff/files'])
     expect(result.files).toHaveLength(1)
@@ -88,7 +90,7 @@ describe('fetchDiffFiles', () => {
   it('from と to を URL クエリに乗せる (~はURLSearchParamsが%7Eにエンコードする)', async () => {
     const calls = mockFetch([jsonResponse(200, { files: [] })])
 
-    await fetchDiffFiles({ from: 'HEAD~1', to: 'HEAD' })
+    await fetchDiffFiles(TARGET, { from: 'HEAD~1', to: 'HEAD' })
 
     // URLSearchParams は "~" を "%7E" にエンコードするが、
     // サーバー側 URLSearchParams.get は自動デコードするため問題ない
@@ -98,19 +100,19 @@ describe('fetchDiffFiles', () => {
   it('200以外のステータスは例外を投げる', async () => {
     mockFetch([new Response('boom', { status: 500 })])
 
-    await expect(fetchDiffFiles()).rejects.toThrow('HTTP 500')
+    await expect(fetchDiffFiles(TARGET)).rejects.toThrow('HTTP 500')
   })
 
   it('ボディが配列でないと例外を投げる', async () => {
     mockFetch([jsonResponse(200, { files: 'not-an-array' })])
 
-    await expect(fetchDiffFiles()).rejects.toThrow('unexpected body shape')
+    await expect(fetchDiffFiles(TARGET)).rejects.toThrow('unexpected body shape')
   })
 
   it('files要素のフィールドが欠けていると例外を投げる', async () => {
     mockFetch([jsonResponse(200, { files: [{ path: 'foo.ts' }] })])
 
-    await expect(fetchDiffFiles()).rejects.toThrow('unexpected body shape')
+    await expect(fetchDiffFiles(TARGET)).rejects.toThrow('unexpected body shape')
   })
 })
 
@@ -118,7 +120,7 @@ describe('fetchDiffFile', () => {
   it('path と from/to を URL クエリに乗せる', async () => {
     const calls = mockFetch([jsonResponse(200, VALID_FILE)])
 
-    await fetchDiffFile('src/foo.ts', { from: 'HEAD~1' })
+    await fetchDiffFile(TARGET, 'src/foo.ts', { from: 'HEAD~1' })
 
     // URLSearchParams が "/" を "%2F" にエンコードすることを確認 (L3 対応)
     expect(calls[0]).toBe('/api/diff/file?from=HEAD%7E1&path=src%2Ffoo.ts')
@@ -127,7 +129,7 @@ describe('fetchDiffFile', () => {
   it('200 の場合は DiffFileDto を返す', async () => {
     mockFetch([jsonResponse(200, VALID_FILE)])
 
-    const result = await fetchDiffFile('foo.ts')
+    const result = await fetchDiffFile(TARGET, 'foo.ts')
 
     expect(result).not.toBeNull()
     expect(result?.path).toBe('foo.ts')
@@ -137,7 +139,7 @@ describe('fetchDiffFile', () => {
   it('404 の場合は null を返す', async () => {
     mockFetch([new Response('not found', { status: 404 })])
 
-    const result = await fetchDiffFile('missing.ts')
+    const result = await fetchDiffFile(TARGET, 'missing.ts')
 
     expect(result).toBeNull()
   })
@@ -145,12 +147,12 @@ describe('fetchDiffFile', () => {
   it('400 など 404 以外のエラーは例外を投げる', async () => {
     mockFetch([new Response('bad', { status: 400 })])
 
-    await expect(fetchDiffFile('foo.ts')).rejects.toThrow('HTTP 400')
+    await expect(fetchDiffFile(TARGET, 'foo.ts')).rejects.toThrow('HTTP 400')
   })
 
   it('hunks 以下の構造が不正だと例外を投げる', async () => {
     mockFetch([jsonResponse(200, { ...VALID_FILE, hunks: [{ oldStart: 'not-number' }] })])
 
-    await expect(fetchDiffFile('foo.ts')).rejects.toThrow('unexpected body shape')
+    await expect(fetchDiffFile(TARGET, 'foo.ts')).rejects.toThrow('unexpected body shape')
   })
 })

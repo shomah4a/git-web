@@ -3,6 +3,8 @@ import type {
   ReviewCommitsResponseDto,
   ReviewListResponseDto,
 } from '@git-web/common'
+import type { RepositoryTarget } from '../repository-target.js'
+import { buildApiUrl } from './build-api-url.js'
 
 /**
  * レビューコメント API のクライアント層 (ADR 0057 / 0059)。
@@ -28,8 +30,11 @@ export type CreateReviewInput = {
 /**
  * GET /api/reviews?rev=<rev> を呼び、指定リビジョンのコメント一覧を取得する。
  */
-export async function fetchReviews(rev: string): Promise<ReviewListResponseDto> {
-  const url = `/api/reviews?${new URLSearchParams({ rev }).toString()}`
+export async function fetchReviews(
+  target: RepositoryTarget,
+  rev: string,
+): Promise<ReviewListResponseDto> {
+  const url = buildApiUrl(target, '/api/reviews', { rev })
   const response = await fetch(url)
   if (!response.ok) {
     throw new Error(`/api/reviews returned HTTP ${response.status.toString()}`)
@@ -45,8 +50,12 @@ export async function fetchReviews(rev: string): Promise<ReviewListResponseDto> 
  * GET /api/reviews/commits?from=&to= を呼び、from..to の範囲でコメントを持つ
  * commit SHA 一覧を取得する (ADR 0060 E2)。
  */
-export async function fetchReviewCommits(from: string, to: string): Promise<ReadonlyArray<string>> {
-  const url = `/api/reviews/commits?${new URLSearchParams({ from, to }).toString()}`
+export async function fetchReviewCommits(
+  target: RepositoryTarget,
+  from: string,
+  to: string,
+): Promise<ReadonlyArray<string>> {
+  const url = buildApiUrl(target, '/api/reviews/commits', { from, to })
   const response = await fetch(url)
   if (!response.ok) {
     throw new Error(`/api/reviews/commits returned HTTP ${response.status.toString()}`)
@@ -61,8 +70,11 @@ export async function fetchReviewCommits(from: string, to: string): Promise<Read
 /**
  * POST /api/reviews でコメントを作成する。作成された DTO を返す。
  */
-export async function postReview(input: CreateReviewInput): Promise<ReviewCommentDto> {
-  const response = await fetch('/api/reviews', {
+export async function postReview(
+  target: RepositoryTarget,
+  input: CreateReviewInput,
+): Promise<ReviewCommentDto> {
+  const response = await fetch(buildApiUrl(target, '/api/reviews'), {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(input),
@@ -80,12 +92,15 @@ export async function postReview(input: CreateReviewInput): Promise<ReviewCommen
 /**
  * POST /api/reviews/resolve で resolved 状態を切り替える。
  */
-export async function postResolve(params: {
-  sha: string
-  id: string
-  resolved: boolean
-}): Promise<void> {
-  const response = await fetch('/api/reviews/resolve', {
+export async function postResolve(
+  target: RepositoryTarget,
+  params: {
+    sha: string
+    id: string
+    resolved: boolean
+  },
+): Promise<void> {
+  const response = await fetch(buildApiUrl(target, '/api/reviews/resolve'), {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(params),

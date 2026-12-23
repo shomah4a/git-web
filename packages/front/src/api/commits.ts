@@ -1,4 +1,6 @@
 import type { CommitDto, CommitsResponseDto, CommitStatsDto } from '@git-web/common'
+import type { RepositoryTarget } from '../repository-target.js'
+import { buildApiUrl } from './build-api-url.js'
 
 /**
  * commits API 呼び出しのクライアント層 (ADR 0046)。
@@ -17,8 +19,16 @@ export type FetchCommitsParams = {
 /**
  * GET /api/commits を呼んでコミット履歴を取得する。
  */
-export async function fetchCommits(params: FetchCommitsParams): Promise<CommitsResponseDto> {
-  const url = buildUrl(params)
+export async function fetchCommits(
+  target: RepositoryTarget,
+  params: FetchCommitsParams,
+): Promise<CommitsResponseDto> {
+  const url = buildApiUrl(target, '/api/commits', {
+    rev: params.rev,
+    after: params.after,
+    limit: params.limit === 20 ? null : params.limit.toString(),
+    path: params.path,
+  })
   const response = await fetch(url)
   if (!response.ok) {
     throw new Error(`/api/commits returned HTTP ${response.status.toString()}`)
@@ -28,24 +38,6 @@ export async function fetchCommits(params: FetchCommitsParams): Promise<CommitsR
     throw new Error('/api/commits returned unexpected body shape')
   }
   return data
-}
-
-function buildUrl(params: FetchCommitsParams): string {
-  const qs = new URLSearchParams()
-  if (params.rev !== null) {
-    qs.set('rev', params.rev)
-  }
-  if (params.after !== null) {
-    qs.set('after', params.after)
-  }
-  if (params.limit !== 20) {
-    qs.set('limit', params.limit.toString())
-  }
-  if (params.path !== null) {
-    qs.set('path', params.path)
-  }
-  const query = qs.toString()
-  return query === '' ? '/api/commits' : `/api/commits?${query}`
 }
 
 // ---------- 型ガード ----------

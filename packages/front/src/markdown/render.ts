@@ -10,6 +10,7 @@ import DOMPurify from 'dompurify'
 import { Marked } from 'marked'
 import { buildBlobRawUrl } from '../api/blob-raw-url.js'
 import { resolveImageSrc } from './image-src.js'
+import type { RepositoryTarget } from '../repository-target.js'
 
 /**
  * Markdown 内画像の src 解決に使う描画コンテキスト (ADR 0062)。
@@ -17,7 +18,7 @@ import { resolveImageSrc } from './image-src.js'
  * rev と wt が共に string | null で位置引数では取り違えが型チェックを
  * 素通りするため、オブジェクトに集約する。
  */
-export type MarkdownRenderContext = {
+export type MarkdownRenderContext = RepositoryTarget & {
   /** レンダリング対象の md ファイルのリポジトリルート相対パス */
   readonly mdPath: string
   /** リビジョン。null の場合は worktree */

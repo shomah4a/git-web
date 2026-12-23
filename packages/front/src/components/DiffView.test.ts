@@ -586,13 +586,13 @@ describe('DiffView', () => {
     // added.ts: new (rev=null) のみ、old (HEAD) は呼ばない
     // deleted.ts: old (HEAD) のみ、new (rev=null) は呼ばない
     const calls = mockedFetchBlob.mock.calls
-    const addedCalls = calls.filter((c) => c[0] === 'added.ts')
-    const deletedCalls = calls.filter((c) => c[0] === 'deleted.ts')
+    const addedCalls = calls.filter((c) => c[1] === 'added.ts')
+    const deletedCalls = calls.filter((c) => c[1] === 'deleted.ts')
 
     expect(addedCalls).toHaveLength(1)
-    expect(addedCalls[0]?.[1]).toBeNull()
+    expect(addedCalls[0]?.[2]).toBeNull()
     expect(deletedCalls).toHaveLength(1)
-    expect(deletedCalls[0]?.[1]).toBe('HEAD')
+    expect(deletedCalls[0]?.[2]).toBe('HEAD')
   })
 
   it('512KB を超える blob はプレーン fallback され highlightFile が呼ばれない (9-2-h)', async () => {
@@ -702,7 +702,7 @@ describe('DiffView', () => {
     mountWithHighlighter(DiffView)
     await flushPromises()
     expect(mockedFetchRefs).toHaveBeenCalledTimes(1)
-    expect(mockedFetchRefs).toHaveBeenCalledWith('')
+    expect(mockedFetchRefs).toHaveBeenCalledWith({ repo: null }, '')
   })
 
   it('マウント時の fetchDiffFiles は from=HEAD クエリ付きで呼ばれる (ADR 0019)', async () => {
@@ -741,9 +741,9 @@ describe('DiffView', () => {
     expect(filesCall).toContain('to=main')
 
     // blob fetch の old/new rev が range から導出される
-    const blobCalls = mockedFetchBlob.mock.calls.filter((c) => c[0] === 'foo.ts')
-    const oldSideCall = blobCalls.find((c) => c[1] === 'feature/foo')
-    const newSideCall = blobCalls.find((c) => c[1] === 'main')
+    const blobCalls = mockedFetchBlob.mock.calls.filter((c) => c[1] === 'foo.ts')
+    const oldSideCall = blobCalls.find((c) => c[2] === 'feature/foo')
+    const newSideCall = blobCalls.find((c) => c[2] === 'main')
     expect(oldSideCall).toBeDefined()
     expect(newSideCall).toBeDefined()
   })
@@ -773,9 +773,9 @@ describe('DiffView', () => {
     expect(filesCall).not.toContain('to=')
 
     // new 側 blob は worktree (rev=null)
-    const blobCalls = mockedFetchBlob.mock.calls.filter((c) => c[0] === 'foo.ts')
-    expect(blobCalls.some((c) => c[1] === null)).toBe(true)
-    expect(blobCalls.some((c) => c[1] === 'main')).toBe(true)
+    const blobCalls = mockedFetchBlob.mock.calls.filter((c) => c[1] === 'foo.ts')
+    expect(blobCalls.some((c) => c[2] === null)).toBe(true)
+    expect(blobCalls.some((c) => c[2] === 'main')).toBe(true)
   })
 
   it('適用ボタンクリックで runDiffLoad が current range で呼ばれる (ADR 0019)', async () => {

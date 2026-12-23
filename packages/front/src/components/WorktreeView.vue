@@ -30,9 +30,11 @@ import { formatMode, formatSize } from '../format/entry.js'
 import HistoryLinkCell from './HistoryLinkCell.vue'
 import { buildHistoryUrl, resolveHistoryRev } from './history-url.js'
 import WorktreeCombobox from './WorktreeCombobox.vue'
+import { useRepositoryTarget, withRepository } from '../repository-target.js'
 
 const route = useRoute()
 const router = useRouter()
+const target = useRepositoryTarget()
 
 function readPathFromRoute(): string {
   const raw = route.query.path
@@ -116,7 +118,7 @@ async function loadWorktree(path: string, wt: string | null): Promise<void> {
   errorMessage.value = null
   lastCommitByName.value = new Map()
   try {
-    const result = await fetchWorktree(path, wt)
+    const result = await fetchWorktree(target, path, wt)
     if (isUnmounted || gen !== generation) return
     entries.value = result
     // 最終コミット情報の遅延フェッチ (失敗しても worktree 表示は維持、ADR 0054 §9)
@@ -137,7 +139,7 @@ async function loadWorktree(path: string, wt: string | null): Promise<void> {
  */
 async function loadTreeCommits(gen: number, path: string, wt: string | null): Promise<void> {
   try {
-    const result = await fetchTreeCommits(null, path, wt)
+    const result = await fetchTreeCommits(target, null, path, wt)
     if (isUnmounted || gen !== generation) return
     const map = new Map<string, LastCommitDto>()
     for (const entry of result) {
@@ -154,7 +156,7 @@ async function loadTreeCommits(gen: number, path: string, wt: string | null): Pr
 
 async function loadWorktreesList(): Promise<void> {
   try {
-    const items = await fetchWorktreesList()
+    const items = await fetchWorktreesList(target)
     if (isUnmounted) return
     worktrees.value = items
   } catch (err) {
@@ -171,7 +173,7 @@ function syncUrl(): void {
   if (currentWt.value !== null) {
     query.wt = currentWt.value
   }
-  void router.push({ query })
+  void router.push({ query: withRepository(target, query) })
 }
 
 function navigateToDir(path: string): void {
@@ -187,7 +189,7 @@ function navigateToBlob(path: string): void {
   }
   void router.push({
     path: '/wt/blob',
-    query,
+    query: withRepository(target, query),
   })
 }
 
@@ -305,7 +307,7 @@ function statusLabel(status: WorktreeEntryStatusDto): string {
           <td class="col-commit-msg" :title="lastCommitByName.get(entry.name)?.subject ?? ''">
             <HistoryLinkCell
               v-if="lastCommitByName.get(entry.name) && canShowHistoryLink"
-              :to="buildHistoryUrl(historyRev, entry.path)"
+              :to="buildHistoryUrl(target, historyRev, entry.path)"
             >
               {{ lastCommitByName.get(entry.name)?.subject }}
             </HistoryLinkCell>
@@ -316,7 +318,7 @@ function statusLabel(status: WorktreeEntryStatusDto): string {
           <td class="col-commit-date">
             <HistoryLinkCell
               v-if="lastCommitByName.get(entry.name) && canShowHistoryLink"
-              :to="buildHistoryUrl(historyRev, entry.path)"
+              :to="buildHistoryUrl(target, historyRev, entry.path)"
             >
               {{ formatYmd(lastCommitByName.get(entry.name)!.date) }}
             </HistoryLinkCell>

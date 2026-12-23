@@ -1,4 +1,6 @@
 import type { RefListDto } from '@git-web/common'
+import type { RepositoryTarget } from '../repository-target.js'
+import { buildApiUrl } from './build-api-url.js'
 
 /**
  * refs 一覧 API 呼び出しのクライアント層 (ADR 0018 / ADR 0019 / ADR 0032)。
@@ -16,10 +18,8 @@ import type { RefListDto } from '@git-web/common'
  *
  * @param q 部分一致フィルタ文字列 (空文字列可)
  */
-export async function fetchRefs(q: string): Promise<RefListDto> {
-  const params = new URLSearchParams()
-  params.set('q', q)
-  const response = await fetch(`/api/refs?${params.toString()}`)
+export async function fetchRefs(target: RepositoryTarget, q: string): Promise<RefListDto> {
+  const response = await fetch(buildApiUrl(target, '/api/refs', { q }))
   if (!response.ok) {
     throw new Error(`/api/refs returned HTTP ${response.status.toString()}`)
   }

@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fetchBlob } from './blob.js'
 
+const TARGET = { repo: null }
+
 beforeEach(() => {
   vi.restoreAllMocks()
 })
@@ -52,7 +54,7 @@ describe('fetchBlob', () => {
   it('rev が null のときは rev クエリを付けず path のみを URLSearchParams で乗せる', async () => {
     const calls = mockFetch([jsonResponse(200, VALID_BLOB)])
 
-    await fetchBlob('src/foo.ts', null)
+    await fetchBlob(TARGET, 'src/foo.ts', null)
 
     // "/" は URLSearchParams で "%2F" にエンコードされる
     expect(calls[0]).toBe('/api/blob?path=src%2Ffoo.ts')
@@ -61,7 +63,7 @@ describe('fetchBlob', () => {
   it('rev が文字列のときは rev クエリを付ける', async () => {
     const calls = mockFetch([jsonResponse(200, { ...VALID_BLOB, rev: 'HEAD' })])
 
-    await fetchBlob('src/foo.ts', 'HEAD')
+    await fetchBlob(TARGET, 'src/foo.ts', 'HEAD')
 
     expect(calls[0]).toBe('/api/blob?path=src%2Ffoo.ts&rev=HEAD')
   })
@@ -69,7 +71,7 @@ describe('fetchBlob', () => {
   it('200 の場合は BlobDto を返す', async () => {
     mockFetch([jsonResponse(200, VALID_BLOB)])
 
-    const result = await fetchBlob('src/foo.ts', null)
+    const result = await fetchBlob(TARGET, 'src/foo.ts', null)
 
     expect(result).not.toBeNull()
     expect(result?.path).toBe('src/foo.ts')
@@ -81,7 +83,7 @@ describe('fetchBlob', () => {
   it('404 の場合は null を返す', async () => {
     mockFetch([new Response('not found', { status: 404 })])
 
-    const result = await fetchBlob('missing.ts', null)
+    const result = await fetchBlob(TARGET, 'missing.ts', null)
 
     expect(result).toBeNull()
   })
@@ -89,18 +91,18 @@ describe('fetchBlob', () => {
   it('500 などの場合は例外を投げる', async () => {
     mockFetch([new Response('boom', { status: 500 })])
 
-    await expect(fetchBlob('src/foo.ts', null)).rejects.toThrow('HTTP 500')
+    await expect(fetchBlob(TARGET, 'src/foo.ts', null)).rejects.toThrow('HTTP 500')
   })
 
   it('ボディのフィールドが欠けていると例外を投げる', async () => {
     mockFetch([jsonResponse(200, { path: 'foo.ts' })])
 
-    await expect(fetchBlob('foo.ts', null)).rejects.toThrow('unexpected body shape')
+    await expect(fetchBlob(TARGET, 'foo.ts', null)).rejects.toThrow('unexpected body shape')
   })
 
   it('binary フィールドが boolean でないと例外を投げる', async () => {
     mockFetch([jsonResponse(200, { ...VALID_BLOB, binary: 'yes' })])
 
-    await expect(fetchBlob('foo.ts', null)).rejects.toThrow('unexpected body shape')
+    await expect(fetchBlob(TARGET, 'foo.ts', null)).rejects.toThrow('unexpected body shape')
   })
 })

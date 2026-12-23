@@ -57,6 +57,7 @@ import {
 } from '../diff/expand-context.js'
 import { pairLines } from '../diff/pair-lines.js'
 import RevisionCombobox from './RevisionCombobox.vue'
+import { useRepositoryTarget, withRepository } from '../repository-target.js'
 
 type DiffLineDto = DiffFileDto['hunks'][number]['lines'][number]
 
@@ -166,6 +167,7 @@ let isUnmounted = false
  */
 const route = useRoute()
 const router = useRouter()
+const target = useRepositoryTarget()
 
 function readRangeFromRoute(): DiffRangeUrlState {
   const from =
@@ -338,7 +340,7 @@ async function runDiffLoad(rangeArg?: DiffRangeQuery): Promise<void> {
   const myGen = ++generation
   loadingList.value = true
   try {
-    const response = await fetchDiffFiles(range)
+    const response = await fetchDiffFiles(target, range)
     if (myGen !== generation) return
 
     entries.value = response.files.map(
@@ -356,7 +358,7 @@ async function runDiffLoad(rangeArg?: DiffRangeQuery): Promise<void> {
     commentError.value = null
 
     const diffResults = await Promise.allSettled(
-      response.files.map((summary) => fetchDiffFile(summary.path, range)),
+      response.files.map((summary) => fetchDiffFile(target, summary.path, range)),
     )
     if (myGen !== generation) return
 
@@ -436,7 +438,7 @@ async function fetchAndHighlight(
   side: 'old' | 'new',
 ): Promise<HighlightedLines | null> {
   try {
-    const blob = await blobLimit(() => fetchBlob(path, rev))
+    const blob = await blobLimit(() => fetchBlob(target, path, rev))
     if (blob === null) return null
     if (blob.binary || blob.language === null) return null
     if (isTooLarge(blob.content)) {
@@ -499,7 +501,7 @@ async function loadReviews(myGen: number): Promise<void> {
   }
   const to = toRev.value
   try {
-    const res = await fetchReviews(to)
+    const res = await fetchReviews(target, to)
     if (myGen !== generation) return
     const toSha = res.sha
     const map = new Map<string, DisplayComment[]>()
@@ -513,11 +515,11 @@ async function loadReviews(myGen: number): Promise<void> {
     }
     reviewSha.value = toSha
 
-    const shas = await fetchReviewCommits(fromRev.value, to)
+    const shas = await fetchReviewCommits(target, fromRev.value, to)
     if (myGen !== generation) return
     for (const sha of shas) {
       if (sha === toSha) continue
-      const other = await fetchReviews(sha)
+      const other = await fetchReviews(target, sha)
       if (myGen !== generation) return
       const byPath = new Map<string, ReviewCommentDto[]>()
       for (const comment of other.comments) {
@@ -526,7 +528,7 @@ async function loadReviews(myGen: number): Promise<void> {
         byPath.set(comment.path, arr)
       }
       for (const [path, comments] of byPath) {
-        const file = await fetchDiffFile(path, { from: sha, to: toSha })
+        const file = await fetchDiffFile(target, path, { from: sha, to: toSha })
         if (myGen !== generation) return
         const hunks = file?.hunks ?? []
         for (const comment of comments) {
@@ -595,7 +597,13 @@ async function onSubmitThreadComment(path: string, line: number, body: string): 
   posting.value = true
   reviewError.value = null
   try {
-    await postReview({ sha: reviewSha.value, path, newLineStart: line, newLineEnd: line, body })
+    await postReview(target, {
+      sha: reviewSha.value,
+      path,
+      newLineStart: line,
+      newLineEnd: line,
+      body,
+    })
     await loadReviews(myGen)
   } catch (err) {
     reviewError.value = `コメントの投稿に失敗しました: ${
@@ -709,7 +717,7 @@ async function submitComment(path: string): Promise<void> {
   posting.value = true
   commentError.value = null
   try {
-    await postReview({
+    await postReview(target, {
       sha: reviewSha.value,
       path,
       newLineStart: sel.start,
@@ -731,7 +739,7 @@ async function onToggleResolve(payload: { id: string; resolved: boolean }): Prom
   const myGen = generation
   reviewError.value = null
   try {
-    await postResolve({ sha: reviewSha.value, id: payload.id, resolved: payload.resolved })
+    await postResolve(target, { sha: reviewSha.value, id: payload.id, resolved: payload.resolved })
     await loadReviews(myGen)
   } catch (err) {
     // M4: resolve 失敗を UI に出す (従来は warn のみで気づけなかった)
@@ -750,7 +758,7 @@ onMounted(() => {
   })
   // 並列で refs 一覧を先読みしておく (ADR 0019)。失敗しても runDiffLoad には
   // 影響させず、combobox が自由入力のみになる形にフォールバックする。
-  fetchRefs('')
+  fetchRefs(target, '')
     .then((result) => {
       if (isUnmounted) return
       initialRefs.value = result
@@ -781,7 +789,7 @@ function syncUrlFromState(): void {
   if (range.to !== DEFAULT_TO) {
     query.to = range.to
   }
-  void router.push({ query })
+  void router.push({ query: withRepository(target, query) })
 }
 
 /**
@@ -910,7 +918,7 @@ async function loadCode(entry: FileEntry): Promise<void> {
   entry.codeState = { kind: 'loading' }
   try {
     const rev = toRev.value === WORKTREE_SENTINEL ? null : toRev.value
-    const blob = await fetchBlob(entry.summary.path, rev)
+    const blob = await fetchBlob(target, entry.summary.path, rev)
     if (blob === null || blob.binary) {
       entry.codeState = { kind: 'error', message: blob === null ? 'file not found' : 'binary file' }
       return
@@ -1184,6 +1192,7 @@ function hasExpandedRowsUp(path: string, gapIdx: number): boolean {
         <span>from:</span>
         <RevisionCombobox
           v-model="fromRev"
+          :target="target"
           :initial-refs="initialRefs"
           :allow-worktree="false"
           :has-error="listError !== null"
@@ -1194,6 +1203,7 @@ function hasExpandedRowsUp(path: string, gapIdx: number): boolean {
         <span>to:</span>
         <RevisionCombobox
           v-model="toRev"
+          :target="target"
           :initial-refs="initialRefs"
           :allow-worktree="true"
           :has-error="listError !== null"

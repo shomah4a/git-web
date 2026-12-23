@@ -80,6 +80,12 @@ existing pid: 12345
 PORT=47906 ./bin/git-web
 ```
 
+起動中の git-web で別のリポジトリを開くには、URL の `repo` クエリに絶対パスを指定します（ADR 0063 参照）。省略すると、起動したリポジトリを表示します。
+
+```
+http://127.0.0.1:46733/?repo=/home/user/another-repo
+```
+
 稼働中のインスタンス情報は `$XDG_STATE_HOME/git-web/instances.json`（デフォルト `~/.local/state/git-web/instances.json`）に記録されます。
 
 ### 接続の制限

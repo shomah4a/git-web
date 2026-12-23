@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fetchRefs } from '../api/refs.js'
 import RevisionCombobox from './RevisionCombobox.vue'
 
+const TARGET = { repo: null }
+
 vi.mock('../api/refs.js', () => ({
   fetchRefs: vi.fn(),
 }))
@@ -29,6 +31,7 @@ describe('RevisionCombobox', () => {
     const wrapper = mount(RevisionCombobox, {
       props: {
         modelValue: 'HEAD',
+        target: TARGET,
         initialRefs: SAMPLE_REFS,
         allowWorktree: false,
       },
@@ -43,6 +46,7 @@ describe('RevisionCombobox', () => {
       attachTo: document.body,
       props: {
         modelValue: 'HEAD',
+        target: TARGET,
         initialRefs: SAMPLE_REFS,
         allowWorktree: false,
       },
@@ -57,6 +61,7 @@ describe('RevisionCombobox', () => {
       attachTo: document.body,
       props: {
         modelValue: '(worktree)',
+        target: TARGET,
         initialRefs: SAMPLE_REFS,
         allowWorktree: true,
       },
@@ -72,6 +77,7 @@ describe('RevisionCombobox', () => {
       attachTo: document.body,
       props: {
         modelValue: 'HEAD',
+        target: TARGET,
         initialRefs: SAMPLE_REFS,
         allowWorktree: false,
       },
@@ -87,6 +93,7 @@ describe('RevisionCombobox', () => {
       attachTo: document.body,
       props: {
         modelValue: '',
+        target: TARGET,
         initialRefs: SAMPLE_REFS,
         allowWorktree: false,
       },
@@ -103,6 +110,7 @@ describe('RevisionCombobox', () => {
       attachTo: document.body,
       props: {
         modelValue: '',
+        target: TARGET,
         initialRefs: SAMPLE_REFS,
         allowWorktree: false,
       },
@@ -111,7 +119,7 @@ describe('RevisionCombobox', () => {
     await input.setValue('feat')
     expect(mockedFetchRefs).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(200)
-    expect(mockedFetchRefs).toHaveBeenCalledWith('feat')
+    expect(mockedFetchRefs).toHaveBeenCalledWith(TARGET, 'feat')
     wrapper.unmount()
   })
 
@@ -120,6 +128,7 @@ describe('RevisionCombobox', () => {
       attachTo: document.body,
       props: {
         modelValue: '',
+        target: TARGET,
         initialRefs: SAMPLE_REFS,
         allowWorktree: false,
       },
@@ -131,7 +140,7 @@ describe('RevisionCombobox', () => {
     // 1 度目はまだ debounce 中なのでキャンセルされる
     await vi.advanceTimersByTimeAsync(200)
     expect(mockedFetchRefs).toHaveBeenCalledTimes(1)
-    expect(mockedFetchRefs).toHaveBeenCalledWith('fe')
+    expect(mockedFetchRefs).toHaveBeenCalledWith(TARGET, 'fe')
     wrapper.unmount()
   })
 
@@ -140,6 +149,7 @@ describe('RevisionCombobox', () => {
       attachTo: document.body,
       props: {
         modelValue: '',
+        target: TARGET,
         initialRefs: SAMPLE_REFS,
         allowWorktree: false,
       },
@@ -159,6 +169,7 @@ describe('RevisionCombobox', () => {
       attachTo: document.body,
       props: {
         modelValue: '',
+        target: TARGET,
         initialRefs: SAMPLE_REFS,
         allowWorktree: false,
       },
@@ -178,6 +189,7 @@ describe('RevisionCombobox', () => {
       attachTo: document.body,
       props: {
         modelValue: '',
+        target: TARGET,
         initialRefs: SAMPLE_REFS,
         allowWorktree: false,
       },
@@ -199,6 +211,7 @@ describe('RevisionCombobox', () => {
       attachTo: document.body,
       props: {
         modelValue: '',
+        target: TARGET,
         initialRefs: SAMPLE_REFS,
         allowWorktree: false,
       },
@@ -216,6 +229,7 @@ describe('RevisionCombobox', () => {
       attachTo: document.body,
       props: {
         modelValue: '',
+        target: TARGET,
         initialRefs: SAMPLE_REFS,
         allowWorktree: false,
       },
@@ -232,6 +246,7 @@ describe('RevisionCombobox', () => {
     const wrapper = mount(RevisionCombobox, {
       props: {
         modelValue: 'HEAD',
+        target: TARGET,
         initialRefs: SAMPLE_REFS,
         allowWorktree: false,
         hasError: true,
@@ -245,6 +260,7 @@ describe('RevisionCombobox', () => {
       attachTo: document.body,
       props: {
         modelValue: '',
+        target: TARGET,
         initialRefs: null,
         allowWorktree: false,
       },
@@ -262,6 +278,7 @@ describe('RevisionCombobox', () => {
       attachTo: document.body,
       props: {
         modelValue: 'HEAD',
+        target: TARGET,
         initialRefs: SAMPLE_REFS,
         allowWorktree: false,
       },
@@ -278,6 +295,7 @@ describe('RevisionCombobox', () => {
       attachTo: document.body,
       props: {
         modelValue: '',
+        target: TARGET,
         initialRefs: SAMPLE_REFS,
         allowWorktree: false,
       },
@@ -295,6 +313,7 @@ describe('RevisionCombobox', () => {
       attachTo: document.body,
       props: {
         modelValue: '',
+        target: TARGET,
         initialRefs: SAMPLE_REFS,
         allowWorktree: false,
       },
@@ -311,6 +330,7 @@ describe('RevisionCombobox', () => {
       attachTo: document.body,
       props: {
         modelValue: 'HEAD',
+        target: TARGET,
         initialRefs: SAMPLE_REFS,
         allowWorktree: false,
       },
@@ -330,6 +350,7 @@ describe('RevisionCombobox', () => {
       attachTo: document.body,
       props: {
         modelValue: 'HEAD',
+        target: TARGET,
         initialRefs: SAMPLE_REFS,
         allowWorktree: false,
       },
@@ -347,6 +368,7 @@ describe('RevisionCombobox', () => {
       attachTo: document.body,
       props: {
         modelValue: '',
+        target: TARGET,
         initialRefs: SAMPLE_REFS,
         allowWorktree: false,
       },
@@ -368,6 +390,7 @@ describe('RevisionCombobox', () => {
       attachTo: document.body,
       props: {
         modelValue: '',
+        target: TARGET,
         initialRefs: SAMPLE_REFS,
         allowWorktree: false,
       },

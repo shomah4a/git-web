@@ -11,18 +11,26 @@ import {
   createMatchMediaSystemWatcher,
   useTheme,
 } from './theme/theme-store.js'
+import type { RepositoryTarget } from './repository-target.js'
+import { readRepositoryTarget, withRepository } from './repository-target.js'
 
 const router = useRouter()
 const route = useRoute()
 const repo = ref<RepoInfoDto | null>(null)
 const repoName = computed(() => repo.value?.name ?? null)
 const errorMessage = ref<string | null>(null)
+const isRouterReady = ref(false)
+
+/**
+ * 閲覧対象リポジトリ (ADR 0063)。変わると画面全体を作り直す。
+ */
+const repositoryTarget = computed(() => readRepositoryTarget(route.query))
 
 /**
  * worktree 一覧 (ADR 0055)。
  *
  * ヘッダの HEAD / branch 表示を URL の `wt` クエリに追従させるために保持する。
- * `wt` 未指定なら default worktree の情報を表示する (起動時 cwd の HEAD と一致)。
+ * `wt` 未指定なら default worktree の情報を表示する (`repo` が指す worktree の HEAD と一致)。
  */
 const worktrees = ref<ReadonlyArray<WorktreeListItemDto>>([])
 
@@ -56,7 +64,7 @@ const activeWorktree = computed<WorktreeListItemDto | null>(() => {
 
 /**
  * ヘッダに表示する HEAD コミットハッシュ (先頭 7 文字)。
- * worktree 一覧が取得済みなら選択中 worktree、未取得なら起動時 repo のもの。
+ * worktree 一覧が取得済みなら選択中 worktree、未取得なら `repo` が指す worktree のもの。
  */
 const headDisplay = computed<{ commitHash: string; branch: string | null } | null>(() => {
   const wt = activeWorktree.value
@@ -134,19 +142,48 @@ onMounted(async () => {
     resizeObserver.observe(headerRef.value)
   }
 
+  // 初回の遷移が完了するまで URL のクエリは読めない
   try {
-    repo.value = await fetchRepoInfo()
+    await router.isReady()
+    isRouterReady.value = true
   } catch (err) {
+    errorMessage.value = err instanceof Error ? err.message : 'unknown error'
+  }
+})
+
+/**
+ * ヘッダに表示するリポジトリの情報を取得する。
+ * 取得中に別のリポジトリへ切り替わった場合、古い結果は捨てる。
+ */
+async function loadRepository(target: RepositoryTarget): Promise<void> {
+  const isStale = (): boolean => target.repo !== repositoryTarget.value.repo
+  repo.value = null
+  worktrees.value = []
+  errorMessage.value = null
+
+  try {
+    const info = await fetchRepoInfo(target)
+    if (isStale()) return
+    repo.value = info
+  } catch (err) {
+    if (isStale()) return
     errorMessage.value = err instanceof Error ? err.message : 'unknown error'
   }
 
   // worktrees-list はヘッダ HEAD 表示の追従用 (ADR 0055)。失敗時は黙って
-  // 起動時 cwd の HEAD 表示 (repo.head) に fallback する。
+  // `repo` が指す worktree の HEAD 表示 (repo.head) に fallback する。
   try {
-    const items = await fetchWorktreesList()
+    const items = await fetchWorktreesList(target)
+    if (isStale()) return
     worktrees.value = items
   } catch (err) {
     console.warn('[App] fetchWorktreesList failed', err)
+  }
+}
+
+watch([isRouterReady, () => repositoryTarget.value.repo], ([ready]) => {
+  if (ready) {
+    void loadRepository(repositoryTarget.value)
   }
 })
 
@@ -160,7 +197,9 @@ onBeforeUnmount(() => {
     <header v-show="!isChromeless" ref="headerRef" class="app-header">
       <div class="app-header-top">
         <h1>
-          <router-link to="/">git-web</router-link>
+          <router-link :to="{ path: '/', query: withRepository(repositoryTarget) }"
+            >git-web</router-link
+          >
         </h1>
         <p v-if="errorMessage !== null" class="error">error: {{ errorMessage }}</p>
         <dl v-else-if="repo !== null && headDisplay !== null" class="repo-info">
@@ -184,22 +223,39 @@ onBeforeUnmount(() => {
       </div>
 
       <nav class="view-tabs">
-        <router-link class="view-tab" to="/" active-class="" exact-active-class="view-tab--active">
+        <router-link
+          class="view-tab"
+          :to="{ path: '/', query: withRepository(repositoryTarget) }"
+          active-class=""
+          exact-active-class="view-tab--active"
+        >
           Worktree
         </router-link>
-        <router-link class="view-tab" to="/commits" active-class="view-tab--active">
+        <router-link
+          class="view-tab"
+          :to="{ path: '/commits', query: withRepository(repositoryTarget) }"
+          active-class="view-tab--active"
+        >
           History
         </router-link>
-        <router-link class="view-tab" to="/graph" active-class="view-tab--active">
+        <router-link
+          class="view-tab"
+          :to="{ path: '/graph', query: withRepository(repositoryTarget) }"
+          active-class="view-tab--active"
+        >
           Graph
         </router-link>
-        <router-link class="view-tab" to="/diff" active-class="view-tab--active">
+        <router-link
+          class="view-tab"
+          :to="{ path: '/diff', query: withRepository(repositoryTarget) }"
+          active-class="view-tab--active"
+        >
           Diff
         </router-link>
         <router-link
           class="view-tab"
           :class="{ 'view-tab--active': isRevisionActive }"
-          to="/tree?rev=HEAD"
+          :to="{ path: '/tree', query: withRepository(repositoryTarget, { rev: 'HEAD' }) }"
         >
           Revision
         </router-link>
@@ -209,7 +265,7 @@ onBeforeUnmount(() => {
     </header>
 
     <div :class="{ 'content-area': !isFullWidthRoute }">
-      <router-view />
+      <router-view :key="repositoryTarget.repo ?? ''" />
     </div>
   </main>
 </template>

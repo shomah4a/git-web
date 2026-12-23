@@ -1,4 +1,6 @@
 import type { WorktreeEntryDto, WorktreeResponseDto } from '@git-web/common'
+import type { RepositoryTarget } from '../repository-target.js'
+import { buildApiUrl } from './build-api-url.js'
 
 /**
  * worktree API 呼び出しのクライアント層 (ADR 0023)。
@@ -14,10 +16,14 @@ import type { WorktreeEntryDto, WorktreeResponseDto } from '@git-web/common'
  * @param wt 対象 worktree 名 (ADR 0055)。null の場合は default worktree
  */
 export async function fetchWorktree(
+  target: RepositoryTarget,
   path: string,
   wt: string | null = null,
 ): Promise<ReadonlyArray<WorktreeEntryDto>> {
-  const url = buildUrl(path, wt)
+  const url = buildApiUrl(target, '/api/worktree', {
+    path: path === '' ? null : path,
+    wt: wt === '' ? null : wt,
+  })
   const response = await fetch(url)
   if (!response.ok) {
     throw new Error(`/api/worktree returned HTTP ${response.status.toString()}`)
@@ -27,14 +33,6 @@ export async function fetchWorktree(
     throw new Error('/api/worktree returned unexpected body shape')
   }
   return data.entries
-}
-
-function buildUrl(path: string, wt: string | null): string {
-  const params = new URLSearchParams()
-  if (path !== '') params.set('path', path)
-  if (wt !== null && wt !== '') params.set('wt', wt)
-  const query = params.toString()
-  return query === '' ? '/api/worktree' : `/api/worktree?${query}`
 }
 
 // ---------- 型ガード ----------

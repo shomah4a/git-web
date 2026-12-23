@@ -1,4 +1,6 @@
 import type { RepoInfoDto } from '@git-web/common'
+import { buildApiUrl } from './api/build-api-url.js'
+import type { RepositoryTarget } from './repository-target.js'
 
 /**
  * GET /api/repo を叩いて RepoInfoDto を取得する。
@@ -6,8 +8,8 @@ import type { RepoInfoDto } from '@git-web/common'
  * ADR 0010: レスポンスは unknown で受けて型ガードで narrowing する。
  * 型アサーションは使わない。
  */
-export async function fetchRepoInfo(): Promise<RepoInfoDto> {
-  const response = await fetch('/api/repo')
+export async function fetchRepoInfo(target: RepositoryTarget): Promise<RepoInfoDto> {
+  const response = await fetch(buildApiUrl(target, '/api/repo'))
   if (!response.ok) {
     throw new Error(`/api/repo returned HTTP ${response.status.toString()}`)
   }
