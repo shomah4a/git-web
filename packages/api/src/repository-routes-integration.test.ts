@@ -399,6 +399,43 @@ describe('設定にコマンドを含むリポジトリ', () => {
     await rm(markerPath)
   })
 
+  it('Markdown の <img> と同じ形で届いた API 呼び出しは 403 になり設定内のコマンドを実行しない', async () => {
+    const res = await fetch(
+      `${mainServer.url}${withRepo('/api/worktree', join(baseDir, 'trap'))}`,
+      { headers: { 'sec-fetch-site': 'same-origin', 'sec-fetch-dest': 'image' } },
+    )
+    expect(res.status).toBe(403)
+    expect(existsSync(markerPath)).toBe(false)
+  })
+
+  it('partial clone の不足オブジェクトを画像として要求しても設定内のコマンドを実行しない', async () => {
+    const partialDir = join(baseDir, 'partial')
+    await mkdir(partialDir)
+    await runGit(partialDir, ['init', '-q', '-b', 'main'])
+    await writeFile(join(partialDir, 'icon.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>\n')
+    await runGit(partialDir, ['add', 'icon.svg'])
+    await runGit(partialDir, ['commit', '-q', '-m', 'initial'])
+    const blobHash = await runGit(partialDir, ['rev-parse', 'HEAD:icon.svg'])
+    await rm(join(partialDir, '.git', 'objects', blobHash.slice(0, 2), blobHash.slice(2)))
+    await runGit(partialDir, ['config', 'core.repositoryformatversion', '1'])
+    await runGit(partialDir, ['config', 'extensions.partialClone', 'origin'])
+    await runGit(partialDir, ['config', 'remote.origin.url', mainDir])
+    await runGit(partialDir, ['config', 'remote.origin.promisor', 'true'])
+    await runGit(partialDir, ['config', 'remote.origin.uploadpack', commandPath])
+
+    const res = await fetch(
+      `${mainServer.url}${withRepo('/api/blob/raw?path=icon.svg&rev=HEAD', partialDir)}`,
+      { headers: { 'sec-fetch-site': 'same-origin', 'sec-fetch-dest': 'image' } },
+    )
+    expect(res.status).toBe(404)
+    expect(existsSync(markerPath)).toBe(false)
+
+    // 自動取得を止めていない git ではコマンドが動く。上の検証が空振りでないことの確認
+    await expect(runGit(partialDir, ['cat-file', 'blob', 'HEAD:icon.svg'])).rejects.toThrow()
+    expect(existsSync(markerPath)).toBe(true)
+    await rm(markerPath)
+  })
+
   it('リポジトリに含まれる bare 形式のディレクトリは 404 になり設定内のコマンドを実行しない', async () => {
     const embeddedDir = join(baseDir, 'carrier', 'embedded')
     await mkdir(join(embeddedDir, 'objects'), { recursive: true })

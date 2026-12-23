@@ -5,6 +5,7 @@ import type { Route } from './router.js'
 import {
   close,
   createApiServer,
+  isFetchDestAllowed,
   isFetchSiteAllowed,
   isHostAllowed,
   isOriginAllowed,
@@ -553,7 +554,34 @@ describe('isFetchSiteAllowed', () => {
   })
 })
 
-describe('Sec-Fetch-Site の検査', () => {
+describe('isFetchDestAllowed', () => {
+  it.each([
+    ['empty', '/api/worktree', true],
+    ['empty', '/api/blob/raw', true],
+    ['image', '/api/worktree', false],
+    ['image', '/api/blob/raw', true],
+    ['document', '/api/reviews', false],
+    ['document', '/api/blob/raw', false],
+    ['iframe', '/api/blob/raw', false],
+    ['document', '/', true],
+    ['script', '/assets/index.js', true],
+    [undefined, '/api/worktree', true],
+  ])('Sec-Fetch-Dest が %s のとき %s の許可判定は %s になる', (dest, pathname, expected) => {
+    expect(isFetchDestAllowed(dest, pathname)).toBe(expected)
+  })
+})
+
+describe('Sec-Fetch-Site と Sec-Fetch-Dest の検査', () => {
+  it('same-origin でも画像として読み込まれた API は 403 になる', async () => {
+    await start([
+      { method: 'GET', path: '/api/target', handler: () => ({ status: 200, body: 'ok' }) },
+    ])
+    const response = await fetch(`${baseUrl}/api/target`, {
+      headers: { 'sec-fetch-site': 'same-origin', 'sec-fetch-dest': 'image' },
+    })
+    expect(response.status).toBe(403)
+  })
+
   it('cross-site の API リクエストは 403 になりハンドラを呼ばない', async () => {
     const calls: string[] = []
     await start([

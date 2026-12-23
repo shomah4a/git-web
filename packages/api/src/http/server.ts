@@ -9,7 +9,9 @@
  *   127.0.0.1:<実際のポート> / localhost:<実際のポート> /
  *   [::1]:<実際のポート> 以外は 403 で拒否する
  * - ADR 0063: Sec-Fetch-Site ヘッダを検査し、他サイトのページを発信元とする
- *   リクエストを 403 で拒否する。git の実行を伴う GET も対象に含める
+ *   リクエストを 403 で拒否する。git の実行を伴う GET も対象に含める。
+ *   Sec-Fetch-Dest ヘッダも検査し、画面に描画された Markdown などが
+ *   画像やフォームとして API を呼ぶことも拒否する
  * - ADR 0059: 状態変更系メソッド (POST 等) のみ Origin ヘッダを検査し
  *   (CSRF 対策)、自オリジン以外および欠落は 403 (fail-closed)。さらに
  *   状態変更系のみ body を上限付きで読み取り、超過は 413 で拒否する。
@@ -45,7 +47,12 @@ export type ErrorMapper = (err: unknown) => HttpResponse | null
  */
 const MAX_BODY_BYTES = 1 * 1024 * 1024
 
-const FORBIDDEN_FETCH_SITE_MESSAGE =
+/**
+ * `<img>` での読み込みを許可する API のパス (ADR 0063)。
+ */
+const IMAGE_API_PATHS: ReadonlySet<string> = new Set(['/api/blob/raw'])
+
+const FORBIDDEN_FETCH_MESSAGE =
   'forbidden: this request did not come from git-web itself. ' +
   'Open the git-web page from the address bar or by running "git web".'
 
@@ -95,9 +102,12 @@ async function handleRequest(
   const pathname = extractPathname(url)
 
   // ADR 0063: 他サイトのページを発信元とするリクエストの拒否
-  if (!isFetchSiteAllowed(req.headers['sec-fetch-site'], pathname)) {
+  if (
+    !isFetchSiteAllowed(req.headers['sec-fetch-site'], pathname) ||
+    !isFetchDestAllowed(req.headers['sec-fetch-dest'], pathname)
+  ) {
     res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' })
-    res.end(FORBIDDEN_FETCH_SITE_MESSAGE)
+    res.end(FORBIDDEN_FETCH_MESSAGE)
     return
   }
 
@@ -214,6 +224,28 @@ export function isFetchSiteAllowed(
     return true
   }
   return secFetchSite === 'none' && !isApiPath(pathname)
+}
+
+/**
+ * Sec-Fetch-Dest ヘッダの値から、API の呼び出し方を許可するかを判定する
+ * 純粋関数 (ADR 0063)。
+ *
+ * 閲覧中のリポジトリの Markdown に書かれた `<img>` やフォームは git-web の
+ * 画面が発信元になり、Sec-Fetch-Site では区別できない。
+ *
+ * - empty: スクリプトからの fetch。許可する
+ * - image: 画像を返す API のみ許可する
+ * - それ以外 (document など): 拒否する
+ * - ヘッダなし: curl や CLI など。許可する
+ */
+export function isFetchDestAllowed(
+  secFetchDest: string | ReadonlyArray<string> | undefined,
+  pathname: string,
+): boolean {
+  if (!isApiPath(pathname) || secFetchDest === undefined || secFetchDest === 'empty') {
+    return true
+  }
+  return secFetchDest === 'image' && IMAGE_API_PATHS.has(pathname)
 }
 
 /**
