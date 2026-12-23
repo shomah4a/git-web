@@ -6,6 +6,8 @@
 
 ## 文脈
 
+> 補遺: DI 配線は `main.ts` から `lifecycle/` に移した ([ADR 0063](0063-repository-parameter.md))。
+
 ADR 0012 で diff 表示アーキテクチャを決めた時点から、構文ハイライトは「後付けできる構造」として `DiffFileDto.language` フィールドを確保していた。実装の段になり、ハイライト対象を「diff の hunk 内容のみ」とすると、文脈依存の構文 (複数行文字列、複数行コメント、markdown fenced code block、テンプレート文字列等) が hunk 境界で崩れる問題が顕在化した。
 
 本格的な diff viewer (GitHub / GitLab / VS Code) は例外なく「両サイドのファイル全体をハイライトしてから diff 行にマッピング」する戦略を採っている。推測根拠:

@@ -6,6 +6,8 @@
 
 ## 文脈
 
+> 補遺: default worktree は「起動時 cwd の worktree」から「`repo` クエリが指す worktree」に変わった ([ADR 0063](0063-repository-parameter.md))。
+
 ADR 0023 で導入した `WorktreeView` (`/`) は、git-web プロセスを起動した cwd の作業ツリーのファイル一覧を表示している。
 
 一方、git は `git worktree add` で同一リポジトリに対する複数の作業ツリー (linked worktree) を扱える。Claude Code などのエージェントが `.worktrees/<feature>` 配下で並行作業する運用では、本リポでも `.worktrees/fix-svg-preview` のような linked worktree が存在する。現状はこれらを閲覧するためにそれぞれの worktree ディレクトリで git-web を再起動する必要があり、UX が悪い。

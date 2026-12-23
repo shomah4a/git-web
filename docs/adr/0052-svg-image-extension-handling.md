@@ -6,6 +6,8 @@
 
 ## 文脈
 
+> 補遺: `/api/blob/raw` を直接開いた場合のスクリプト実行を、レスポンスヘッダで禁止した ([ADR 0063](0063-repository-parameter.md))。
+
 ADR 0028 で「画像ファイル (.png, .jpg, .jpeg, .gif, .svg, .webp) は `<img>` タグで表示する」と決定していたが、実装上 `resolveBlobContent` の画像判定が `if (blob.binary)` 分岐の内側に置かれていた。
 
 `blob.binary` は API 側で「stdout に NUL バイトを含むか」で判定している。SVG は XML テキストであり NUL バイトを含まないため `binary: false` となり、画像表示の経路 (`kind: 'image'`) に入らずソース表示の経路に流れて XML が生で表示されていた。
