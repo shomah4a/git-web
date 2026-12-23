@@ -82,6 +82,13 @@ PORT=47906 ./bin/git-web
 
 稼働中のインスタンス情報は `$XDG_STATE_HOME/git-web/instances.json`（デフォルト `~/.local/state/git-web/instances.json`）に記録されます。
 
+### 接続の制限
+
+`127.0.0.1` だけで待ち受けます。加えて、ブラウザが送る `Sec-Fetch-Site` ヘッダを見て、git-web の画面以外を発信元とするリクエストを 403 で拒否します（ADR 0063 参照）。次の開き方をすると 403 になるので、`git web` を実行するか、画面の URL をアドレスバーに入力して開いてください。
+
+- 他のサイト上のリンクや iframe から開く
+- `/api/...` の URL をアドレスバーに直接入力する
+
 ### `git web` として呼び出す
 
 `git` は PATH 上の `git-foo` コマンドを `git foo` として呼び出せる仕組みを持っています。これを利用するには、`bin/git-web` を PATH の通った場所に置きます。

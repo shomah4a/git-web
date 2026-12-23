@@ -8,7 +8,7 @@
 
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { promisify } from 'node:util'
@@ -26,6 +26,8 @@ let linkedDir: string
 let headHash: string
 let mainServer: StartedServer
 let linkedServer: StartedServer
+// beforeAll が途中で失敗しても、起動済みのサーバーだけを afterAll で閉じる
+const startedServers: StartedServer[] = []
 
 async function runGit(cwd: string, args: ReadonlyArray<string>): Promise<string> {
   const { stdout } = await execFileAsync('git', [...args], {
@@ -43,6 +45,23 @@ async function runGit(cwd: string, args: ReadonlyArray<string>): Promise<string>
     },
   })
   return stdout.trim()
+}
+
+async function startServer(cwd: string): Promise<StartedServer> {
+  const server = await start({ cwd })
+  startedServers.push(server)
+  return server
+}
+
+function withRepo(pathAndQuery: string, repositoryPath: string): string {
+  const separator = pathAndQuery.includes('?') ? '&' : '?'
+  return `${pathAndQuery}${separator}${new URLSearchParams({ repo: repositoryPath }).toString()}`
+}
+
+async function getStatus(server: StartedServer, pathAndQuery: string): Promise<number> {
+  const res = await fetch(`${server.url}${pathAndQuery}`)
+  await res.arrayBuffer()
+  return res.status
 }
 
 async function getJson(server: StartedServer, pathAndQuery: string): Promise<unknown> {
@@ -90,13 +109,12 @@ beforeAll(async () => {
   await writeFile(join(mainDir, 'a.txt'), 'changed in main\n')
   await writeFile(join(linkedDir, 'a.txt'), 'changed in linked\n')
 
-  mainServer = await start({ cwd: mainDir })
-  linkedServer = await start({ cwd: linkedDir })
+  mainServer = await startServer(mainDir)
+  linkedServer = await startServer(linkedDir)
 })
 
 afterAll(async () => {
-  await mainServer.close()
-  await linkedServer.close()
+  await Promise.all(startedServers.map((server) => server.close()))
   await rm(baseDir, { recursive: true, force: true })
 })
 
@@ -206,6 +224,28 @@ describe('リンク worktree で起動したサーバーの読み取り API', ()
       content: 'changed in linked\n',
     })
   })
+
+  it('/api/diff/file はリンク worktree の変更後の行を返す', async () => {
+    const body = JSON.stringify(await getJson(linkedServer, '/api/diff/file?path=a.txt'))
+    expect(body).toContain('"content":"changed in linked"')
+  })
+
+  it('/api/worktree はリンク worktree で変更されたファイルの状態を返す', async () => {
+    const body = await getJson(linkedServer, '/api/worktree')
+    expect(body).toHaveProperty(
+      'entries',
+      expect.arrayContaining([expect.objectContaining({ path: 'a.txt', status: 'modified' })]),
+    )
+  })
+
+  it.each(['/api/tree?rev=HEAD', '/api/tree-commits?rev=HEAD', '/api/commits', '/api/refs'])(
+    '%s はメイン worktree で起動したサーバーと同じ内容を返す',
+    async (pathAndQuery) => {
+      expect(await getJson(linkedServer, pathAndQuery)).toEqual(
+        await getJson(mainServer, pathAndQuery),
+      )
+    },
+  )
 })
 
 describe('レビューコメント API', () => {
@@ -238,5 +278,141 @@ describe('レビューコメント API', () => {
     expect(await getJson(mainServer, '/api/reviews/commits?from=HEAD&to=HEAD')).toEqual({
       shas: [headHash],
     })
+  })
+})
+
+describe('repo クエリによる対象リポジトリの指定', () => {
+  let otherDir: string
+
+  beforeAll(async () => {
+    otherDir = join(baseDir, 'other repo+日本語')
+    await mkdir(join(otherDir, 'sub'), { recursive: true })
+    await runGit(otherDir, ['init', '-q', '-b', 'trunk'])
+    await writeFile(join(otherDir, 'a.txt'), 'other\n')
+    await writeFile(join(otherDir, 'sub', 'b.txt'), 'before\n')
+    await runGit(otherDir, ['add', 'a.txt', 'sub/b.txt'])
+    await runGit(otherDir, ['commit', '-q', '-m', 'other initial'])
+    await writeFile(join(otherDir, 'sub', 'b.txt'), 'after\n')
+  })
+
+  it('並行する 2 リポジトリへのリクエストはそれぞれのリポジトリの内容を返す', async () => {
+    const [other, main, omitted] = await Promise.all([
+      getJson(mainServer, withRepo('/api/blob?path=a.txt', otherDir)),
+      getJson(mainServer, withRepo('/api/blob?path=a.txt', mainDir)),
+      getJson(mainServer, '/api/blob?path=a.txt'),
+    ])
+    expect(other).toMatchObject({ content: 'other\n' })
+    expect(main).toMatchObject({ content: 'changed in main\n' })
+    expect(omitted).toEqual(main)
+  })
+
+  it('サブディレクトリを指定するとリポジトリのルートを基準に解決する', async () => {
+    const sub = join(otherDir, 'sub')
+    expect(await getJson(mainServer, withRepo('/api/repo', sub))).toMatchObject({ cwd: otherDir })
+    const diff = await getJson(mainServer, withRepo('/api/diff/file?path=sub/b.txt', sub))
+    expect(JSON.stringify(diff)).toContain('"content":"after"')
+  })
+
+  it('リンク worktree を指定するとその worktree を default とする', async () => {
+    const body = await getJson(mainServer, withRepo('/api/worktrees', linkedDir))
+    expect(body).toHaveProperty('items', [
+      expect.objectContaining({ path: mainDir, isDefault: false }),
+      expect.objectContaining({ path: linkedDir, isDefault: true }),
+    ])
+  })
+
+  it('bare リポジトリのリンク worktree を指定するとその内容を返す', async () => {
+    const bareDir = join(baseDir, 'bare.git')
+    const bareLinkedDir = join(baseDir, 'bare-linked')
+    await runGit(baseDir, ['clone', '-q', '--bare', otherDir, bareDir])
+    await runGit(bareDir, ['worktree', 'add', '-q', bareLinkedDir, 'trunk'])
+
+    expect(
+      await getJson(mainServer, withRepo('/api/blob?path=a.txt', bareLinkedDir)),
+    ).toMatchObject({ content: 'other\n' })
+    expect(await getStatus(mainServer, withRepo('/api/repo', bareDir))).toBe(404)
+  })
+
+  it('POST したコメントは repo が指すリポジトリに保存される', async () => {
+    const sha = await runGit(otherDir, ['rev-parse', 'HEAD'])
+    const created = await postJson(mainServer, withRepo('/api/reviews', otherDir), {
+      sha,
+      path: 'a.txt',
+      newLineStart: 1,
+      newLineEnd: 1,
+      body: 'for other',
+    })
+    expect(created.status).toBe(201)
+    const storedFile = join('.git-web', 'reviews', `${sha}.jsonl`)
+    expect(await readFile(join(otherDir, storedFile), 'utf-8')).toContain('for other')
+    expect(existsSync(join(mainDir, storedFile))).toBe(false)
+  })
+
+  it('リポジトリ外・存在しないパス・ファイル・.git の中は 404 になる', async () => {
+    const paths = [
+      baseDir,
+      join(baseDir, 'missing'),
+      join(otherDir, 'a.txt'),
+      join(otherDir, '.git'),
+    ]
+    const statuses = await Promise.all(
+      paths.map((path) => getStatus(mainServer, withRepo('/api/repo', path))),
+    )
+    expect(statuses).toEqual([404, 404, 404, 404])
+  })
+
+  it('相対パスと空文字は 400 になる', async () => {
+    expect(await getStatus(mainServer, withRepo('/api/repo', 'main-repo'))).toBe(400)
+    expect(await getStatus(mainServer, withRepo('/api/repo', ''))).toBe(400)
+  })
+})
+
+describe('設定にコマンドを含むリポジトリ', () => {
+  let markerPath: string
+  let commandPath: string
+
+  beforeAll(async () => {
+    markerPath = join(baseDir, 'command-executed')
+    commandPath = join(baseDir, 'fsmonitor.sh')
+    await writeFile(commandPath, `#!/bin/sh\ntouch "${markerPath}"\nexit 1\n`)
+    await chmod(commandPath, 0o755)
+  })
+
+  it('cross-site のリクエストは 403 になり設定内のコマンドを実行しない', async () => {
+    const trapDir = join(baseDir, 'trap')
+    await mkdir(trapDir)
+    await runGit(trapDir, ['init', '-q', '-b', 'main'])
+    await writeFile(join(trapDir, 'a.txt'), 'a\n')
+    await runGit(trapDir, ['add', 'a.txt'])
+    await runGit(trapDir, ['commit', '-q', '-m', 'initial'])
+    await runGit(trapDir, ['config', 'core.fsmonitor', commandPath])
+    const url = `${mainServer.url}${withRepo('/api/worktree', trapDir)}`
+
+    const rejected = await fetch(url, { headers: { 'sec-fetch-site': 'cross-site' } })
+    expect(rejected.status).toBe(403)
+    expect(existsSync(markerPath)).toBe(false)
+
+    // 同じ URL を same-origin で送るとコマンドが動く。上の検証が空振りでないことの確認
+    const accepted = await fetch(url, { headers: { 'sec-fetch-site': 'same-origin' } })
+    expect(accepted.status).toBe(200)
+    expect(existsSync(markerPath)).toBe(true)
+    await rm(markerPath)
+  })
+
+  it('リポジトリに含まれる bare 形式のディレクトリは 404 になり設定内のコマンドを実行しない', async () => {
+    const embeddedDir = join(baseDir, 'carrier', 'embedded')
+    await mkdir(join(embeddedDir, 'objects'), { recursive: true })
+    await mkdir(join(embeddedDir, 'refs'))
+    await runGit(join(baseDir, 'carrier'), ['init', '-q', '-b', 'main'])
+    await writeFile(join(embeddedDir, 'HEAD'), 'ref: refs/heads/main\n')
+    await writeFile(
+      join(embeddedDir, 'config'),
+      `[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tworktree = .\n\tfsmonitor = ${commandPath}\n`,
+    )
+    // safe.bareRepository を指定しない git は、このディレクトリをリポジトリとして扱う
+    expect(await runGit(embeddedDir, ['rev-parse', '--show-toplevel'])).toBe(embeddedDir)
+
+    expect(await getStatus(mainServer, withRepo('/api/worktree', embeddedDir))).toBe(404)
+    expect(existsSync(markerPath)).toBe(false)
   })
 })
