@@ -5,6 +5,7 @@ import type { Route } from './router.js'
 import {
   close,
   createApiServer,
+  isFetchSiteAllowed,
   isHostAllowed,
   isOriginAllowed,
   isStateChangingMethod,
@@ -530,5 +531,63 @@ describe('listen関数', () => {
       // second は listen 失敗で close 不要だが、念のため握りつぶす
       second.close(() => {})
     }
+  })
+})
+
+describe('isFetchSiteAllowed', () => {
+  it.each([
+    ['same-origin', '/api/repo', true],
+    ['same-origin', '/', true],
+    ['none', '/api/repo', false],
+    ['none', '/', true],
+    ['none', '/assets/index.js', true],
+    ['same-site', '/api/repo', false],
+    ['same-site', '/', false],
+    ['cross-site', '/api/repo', false],
+    ['cross-site', '/', false],
+    ['unknown-value', '/', false],
+    [undefined, '/api/repo', true],
+    [undefined, '/', true],
+  ])('Sec-Fetch-Site が %s のとき %s の許可判定は %s になる', (site, pathname, expected) => {
+    expect(isFetchSiteAllowed(site, pathname)).toBe(expected)
+  })
+})
+
+describe('Sec-Fetch-Site の検査', () => {
+  it('cross-site の API リクエストは 403 になりハンドラを呼ばない', async () => {
+    const calls: string[] = []
+    await start([
+      {
+        method: 'GET',
+        path: '/api/target',
+        handler: (req) => {
+          calls.push(req.url)
+          return { status: 200, body: 'ok' }
+        },
+      },
+    ])
+
+    const rejected = await fetch(`${baseUrl}/api/target`, {
+      headers: { 'sec-fetch-site': 'cross-site' },
+    })
+    expect(rejected.status).toBe(403)
+    expect(calls).toEqual([])
+
+    const accepted = await fetch(`${baseUrl}/api/target`, {
+      headers: { 'sec-fetch-site': 'same-origin' },
+    })
+    expect(accepted.status).toBe(200)
+    expect(calls).toEqual(['/api/target'])
+  })
+
+  it('cross-site の画面遷移は fallback を呼ばずに 403 を返す', async () => {
+    await startWith({ routes: [], fallback: () => ({ status: 200, body: 'index' }) })
+
+    const rejected = await fetch(`${baseUrl}/`, { headers: { 'sec-fetch-site': 'cross-site' } })
+    expect(rejected.status).toBe(403)
+    expect(await rejected.text()).toContain('address bar')
+
+    const accepted = await fetch(`${baseUrl}/`, { headers: { 'sec-fetch-site': 'none' } })
+    expect(await accepted.text()).toBe('index')
   })
 })
