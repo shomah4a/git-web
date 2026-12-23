@@ -59,7 +59,7 @@ const RESPONSES: Readonly<Record<string, unknown>> = {
   '/api/blob': {
     path: 'README.md',
     rev: null,
-    content: '![x](./a.png)',
+    content: '# 見出し\n\n![x](./a.png)',
     language: null,
     binary: false,
   },
@@ -87,6 +87,18 @@ const RESPONSES: Readonly<Record<string, unknown>> = {
 }
 
 let requested: URL[] = []
+let respond: (url: URL) => Promise<Response> = respondFixture
+
+function jsonResponse(body: unknown): Response {
+  return new Response(JSON.stringify(body), { status: 200 })
+}
+
+function respondFixture(url: URL): Promise<Response> {
+  const body = RESPONSES[url.pathname]
+  return Promise.resolve(
+    body === undefined ? new Response('{}', { status: 500 }) : jsonResponse(body),
+  )
+}
 
 function toUrl(input: RequestInfo | URL): URL {
   if (input instanceof URL) return input
@@ -130,13 +142,11 @@ function currentRepo(router: Router): unknown {
 
 beforeEach(() => {
   requested = []
+  respond = respondFixture
   vi.stubGlobal('fetch', (input: RequestInfo | URL) => {
     const url = toUrl(input)
     requested.push(url)
-    const body = RESPONSES[url.pathname]
-    return Promise.resolve(
-      new Response(JSON.stringify(body ?? {}), { status: body === undefined ? 500 : 200 }),
-    )
+    return respond(url)
   })
 })
 
@@ -268,6 +278,38 @@ describe('画面操作での repo の引き継ぎ', () => {
     expect(links.map((url) => url.searchParams.get('repo'))).toEqual([REPO, REPO])
     wrapper.unmount()
   })
+
+  it('ヘッダなし表示に切り替えても repo を保つ', async () => {
+    const { router, wrapper } = await mountAt('/blob', {
+      rev: 'HEAD',
+      path: 'README.md',
+      repo: REPO,
+    })
+    const toggle = document.querySelector<HTMLElement>('button[title="印刷用表示"]')
+    if (toggle === null) throw new Error('chromeless toggle not found')
+    toggle.click()
+    await settle()
+
+    expect(router.currentRoute.value.query.chromeless).toBe('1')
+    expect(currentRepo(router)).toBe(REPO)
+    wrapper.unmount()
+  })
+
+  it('Markdown のアウトラインから見出しに移動しても repo を保つ', async () => {
+    const { router, wrapper } = await mountAt('/blob', {
+      rev: 'HEAD',
+      path: 'README.md',
+      repo: REPO,
+    })
+    // jsdom は scrollIntoView を実装していない
+    Element.prototype.scrollIntoView = () => undefined
+    await wrapper.find('.outline-link').trigger('click')
+    await settle()
+
+    expect(router.currentRoute.value.hash).not.toBe('')
+    expect(currentRepo(router)).toBe(REPO)
+    wrapper.unmount()
+  })
 })
 
 describe('閲覧中のリポジトリの切り替え', () => {
@@ -283,6 +325,29 @@ describe('閲覧中のリポジトリの切り替え', () => {
     expect(paths).toContain('/api/worktree')
     expect(requestedRepos()).toEqual([OTHER_REPO])
     expect(linkedRepos()).toEqual([OTHER_REPO])
+    wrapper.unmount()
+  })
+
+  it('切り替え前のリポジトリの応答が後から届いてもヘッダは新しいリポジトリのままになる', async () => {
+    const releases: (() => void)[] = []
+    respond = async (url) => {
+      const cwd = url.searchParams.get('repo')
+      if (url.pathname === '/api/worktrees') return jsonResponse({ items: [] })
+      if (url.pathname !== '/api/repo') return respondFixture(url)
+      if (cwd === REPO) await new Promise<void>((resolve) => releases.push(resolve))
+      return jsonResponse({ name: 'r', cwd, head: { commitHash: 'aaaaaaa', branch: 'main' } })
+    }
+    const { router, wrapper } = await mountAt('/', { repo: REPO })
+    await router.push({ path: '/', query: { repo: OTHER_REPO } })
+    await settle()
+    expect(wrapper.find('.repo-info').text()).toContain(OTHER_REPO)
+
+    expect(releases).toHaveLength(1)
+    releases.forEach((release) => {
+      release()
+    })
+    await settle()
+    expect(wrapper.find('.repo-info').text()).toContain(OTHER_REPO)
     wrapper.unmount()
   })
 })

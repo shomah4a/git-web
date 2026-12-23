@@ -25,7 +25,8 @@ export function readRepositoryTarget(query: LocationQuery): RepositoryTarget {
 
 /**
  * 画面遷移先のクエリに閲覧対象リポジトリを加える。
- * 画面内の遷移は必ずこの関数を通す。通さないと遷移先でリポジトリの指定が失われる。
+ * クエリを新しく組み立てる遷移は必ずこの関数を通す。通さないと遷移先でリポジトリの
+ * 指定が失われる。`route.query` を丸ごと引き継ぐ遷移では不要。
  */
 export function withRepository(
   target: RepositoryTarget,
