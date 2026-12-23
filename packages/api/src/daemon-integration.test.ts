@@ -1,5 +1,5 @@
 /**
- * bin/git-web による常駐サーバーの起動と停止の統合テスト (ADR 0064)。
+ * bin/git-web による常駐サーバーの起動と停止の統合テスト (ADR 0064 / 0065)。
  *
  * 前提: packages/api/dist/main.js と packages/front/dist が存在すること
  * （./bin/pnpm check のフローでは build → test の順なので常に満たされる）。
@@ -177,7 +177,11 @@ beforeEach(async () => {
 afterEach(async () => {
   const server = occupant
   if (server === null) {
-    await runGitWeb(['--kill'])
+    // テストが途中で失敗すると、応答しないサーバーが残っている場合がある
+    // ため、強制終了を先に試す。テストが PID の記録を書き換えていれば通常の停止を使う
+    if ((await runGitWeb(['--kill', '--force'])).code !== 0) {
+      await runGitWeb(['--kill'])
+    }
   } else {
     await new Promise((done) => server.close(done))
   }
@@ -302,7 +306,7 @@ describe.skipIf(!distReady)('bin/git-web', () => {
 
         const result = await runGitWeb(['--kill', '--force'])
         expect(result.code).toBe(1)
-        expect(result.stderr).toContain('no git-web process to kill')
+        expect(result.stderr).toContain('without --force')
         expect(bystander.exitCode).toBeNull()
         expect(bystander.signalCode).toBeNull()
         expect(await currentInstanceId()).not.toBeNull()
@@ -310,6 +314,38 @@ describe.skipIf(!distReady)('bin/git-web', () => {
         bystander.kill('SIGKILL')
         await writeFile(pidPathOf(port), `${serverPid.toString()}\n`)
       }
+    },
+    TEST_TIMEOUT_MS,
+  )
+
+  it(
+    '--force は別のポートで動いている git-web を止めない',
+    async () => {
+      const otherPort = await findFreePort()
+      const otherEnv = { env: { PORT: otherPort.toString() } }
+      await runGitWeb([])
+      const before = await currentInstanceId()
+      try {
+        await runGitWeb([], otherEnv)
+        // 記録が取り違えられていても、コマンドラインのポートで除外される
+        await writeFile(pidPathOf(otherPort), await readFile(pidPathOf(port), 'utf8'))
+        expect((await runGitWeb(['--kill', '-f'], otherEnv)).code).toBe(1)
+        expect(await currentInstanceId()).toBe(before)
+      } finally {
+        await runGitWeb(['--kill'], otherEnv)
+      }
+    },
+    TEST_TIMEOUT_MS,
+  )
+
+  it.each(['', 'abc', '0', '-1', '1.5'])(
+    'PID の記録の内容が "%s" なら --force は何も止めない',
+    async (content) => {
+      await runGitWeb([])
+      const before = await currentInstanceId()
+      await writeFile(pidPathOf(port), content)
+      expect((await runGitWeb(['--kill', '-f'])).code).toBe(1)
+      expect(await currentInstanceId()).toBe(before)
     },
     TEST_TIMEOUT_MS,
   )
@@ -354,12 +390,12 @@ describe.skipIf(!distReady)('bin/git-web', () => {
     TEST_TIMEOUT_MS,
   )
 
-  it(
-    'GIT_DIR や git -c の設定が残った環境で実行してもサーバーに引き継がない',
-    async () => {
+  it.each([[[]], [['--reboot']]])(
+    'GIT_DIR や git -c の設定が残った環境で引数 %j を付けて実行してもサーバーに引き継がない',
+    async (args: ReadonlyArray<string>) => {
       const otherDir = join(baseDir, 'other')
       await execFileAsync('git', ['init', '-q', otherDir])
-      const result = await runGitWeb([], {
+      const result = await runGitWeb(args, {
         env: {
           GIT_DIR: join(otherDir, '.git'),
           GIT_CONFIG_PARAMETERS: "'core.worktree=/nonexistent'",
@@ -450,12 +486,15 @@ describe.skipIf(!distReady)('bin/git-web', () => {
     TEST_TIMEOUT_MS,
   )
 
-  it.each([['--unknown'], ['--force'], ['--reboot --kill'], ['--reboot extra']])(
-    '引数 %s では使い方を表示してエラーになる',
-    async (args) => {
-      const result = await runGitWeb(args.split(' '))
-      expect(result.code).toBe(1)
-      expect(result.stderr).toContain('usage: git web')
-    },
-  )
+  it.each([
+    ['--unknown'],
+    ['--force'],
+    ['--reboot --kill'],
+    ['--reboot extra'],
+    ['--serve=1 extra'],
+  ])('引数 %s では使い方を表示してエラーになる', async (args) => {
+    const result = await runGitWeb(args.split(' '))
+    expect(result.code).toBe(1)
+    expect(result.stderr).toContain('usage: git web')
+  })
 })

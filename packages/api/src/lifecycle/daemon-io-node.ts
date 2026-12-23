@@ -1,5 +1,5 @@
 /**
- * daemon.ts の DaemonIO を Node ランタイムに結線する (ADR 0064)。
+ * daemon.ts の DaemonIO を Node ランタイムに結線する (ADR 0064 / 0065)。
  */
 
 import { execFile, spawn } from 'node:child_process'
@@ -141,7 +141,15 @@ async function forceKill(port: number): Promise<boolean> {
   if (!isServerCommand(await readProcessCommand(pid), port)) {
     return false
   }
-  process.kill(pid, 'SIGKILL')
+  try {
+    process.kill(pid, 'SIGKILL')
+  } catch (err) {
+    // 確認した直後に終了していた
+    if (err instanceof Error && 'code' in err && err.code === 'ESRCH') {
+      return false
+    }
+    throw err
+  }
   return true
 }
 

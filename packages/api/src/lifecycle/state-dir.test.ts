@@ -2,6 +2,12 @@ import { describe, expect, it } from 'vitest'
 import { resolveStateDir } from './state-dir.js'
 
 describe('resolveStateDir', () => {
+  it('XDG_STATE_HOME が相対パスなら無視して home 配下を返す', () => {
+    expect(resolveStateDir({ XDG_STATE_HOME: 'state' }, 'linux', '/home/user')).toBe(
+      '/home/user/.local/state/git-web',
+    )
+  })
+
   it('XDG_STATE_HOME が定義されていればそちらを使う', () => {
     const dir = resolveStateDir({ XDG_STATE_HOME: '/custom/state' }, 'linux', '/home/user')
     expect(dir).toBe('/custom/state/git-web')

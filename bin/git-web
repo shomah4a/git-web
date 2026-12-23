@@ -27,7 +27,7 @@ import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 
 const SERVE_PREFIX = '--serve='
-const USAGE = 'usage: git web [--reboot [--force] | --kill [--force]]'
+const USAGE = 'usage: git web [--reboot [-f|--force] | --kill [-f|--force]]'
 
 const scriptPath = fileURLToPath(import.meta.url)
 const projectRoot = dirname(dirname(scriptPath))
@@ -55,7 +55,8 @@ if (!existsSync(frontDistPath)) {
  *     onShutdown: () => void }) =>
  *     Promise<{ url: string }>,
  *   ensureDaemon: (io: DaemonIO, port: number) => Promise<'started' | 'reused'>,
- *   restartDaemon: (io: DaemonIO, port: number, stop: StopDaemon) => Promise<void>,
+ *   restartDaemon: (io: DaemonIO, port: number, stop: StopDaemon) =>
+ *     Promise<'restarted' | 'started'>,
  *   stopDaemon: StopDaemon,
  *   forceStopDaemon: StopDaemon,
  *   createNodeDaemonIO: (scriptPath: string) => DaemonIO,
@@ -82,8 +83,8 @@ try {
  * @param {string[]} args
  */
 async function run(args) {
-  const [first] = args
-  if (first !== undefined && first.startsWith(SERVE_PREFIX)) {
+  const [first, ...others] = args
+  if (first !== undefined && first.startsWith(SERVE_PREFIX) && others.length === 0) {
     return serve(api.parsePort(first.slice(SERVE_PREFIX.length)))
   }
 
@@ -151,7 +152,7 @@ async function openRepository(port, prepareServer) {
  */
 async function startIfNotRunning(io, port) {
   if ((await api.ensureDaemon(io, port)) === 'started') {
-    console.log('git-web server started (run "git web --kill" to stop)')
+    reportServer('started')
   }
 }
 
@@ -161,8 +162,14 @@ async function startIfNotRunning(io, port) {
  * @param {StopDaemon} stop
  */
 async function reboot(io, port, stop) {
-  await api.restartDaemon(io, port, stop)
-  console.log('git-web server restarted (run "git web --kill" to stop)')
+  reportServer(await api.restartDaemon(io, port, stop))
+}
+
+/**
+ * @param {'started' | 'restarted'} result
+ */
+function reportServer(result) {
+  console.log(`git-web server ${result} (run "git web --kill" to stop)`)
 }
 
 /**

@@ -88,6 +88,13 @@ export async function forceStopDaemon(
     if (state.kind === 'free') {
       return 'not-running'
     }
+    if (state.kind === 'git-web') {
+      // PID を記録しない以前のバージョンや、記録が失われた場合
+      throw new Error(
+        `git-web on port ${port.toString()} is responding, but its process was not found. ` +
+          'Run the command without --force',
+      )
+    }
     throw new Error(`port ${port.toString()} is in use, but no git-web process to kill was found`)
   }
 
@@ -127,9 +134,10 @@ export async function restartDaemon(
   io: DaemonIO,
   port: number,
   stop: typeof stopDaemon,
-): Promise<void> {
-  await stop(io, port)
+): Promise<'restarted' | 'started'> {
+  const stopped = await stop(io, port)
   await startDaemon(io, port)
+  return stopped === 'stopped' ? 'restarted' : 'started'
 }
 
 /**
@@ -167,7 +175,7 @@ function createUnavailableError(port: number, kind: 'occupied' | 'unresponsive')
     kind === 'occupied'
       ? `port ${port.toString()} is in use by another program`
       : `port ${port.toString()} is in use, but the program is not responding. ` +
-          'If it is git-web, run "git web --reboot --force"',
+          'If it is git-web, use "git web --reboot --force" or "git web --kill --force"',
   )
 }
 

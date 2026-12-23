@@ -192,7 +192,7 @@ describe('restartDaemon', () => {
 
   it('起動したサーバーが終了しても別の git-web が応答していれば成功する', async () => {
     const world = createWorld({ kind: 'free' }, { serverStatus: FAILED })
-    await expect(restartDaemon(world.io, PORT, stopDaemon)).resolves.toBeUndefined()
+    await expect(restartDaemon(world.io, PORT, stopDaemon)).resolves.toBe('started')
   })
 
   it('ポートの取り合いに負けても相手の git-web が応答すれば起動し直さない', async () => {
@@ -230,6 +230,16 @@ describe('restartDaemon', () => {
     const world = createWorld({ kind: 'free' }, { onSpawn: keepState })
     await expect(restartDaemon(world.io, PORT, stopDaemon)).rejects.toThrow('did not start in time')
     expect(world.io.nowMs()).toBe(30_000)
+  })
+})
+
+describe('restartDaemon の戻り値', () => {
+  it.each([
+    ['動いていれば restarted', RUNNING, 'restarted'],
+    ['動いていなければ started', { kind: 'free' }, 'started'],
+  ] as const)('%s を返す', async (_label, state, expected) => {
+    const world = createWorld(state)
+    await expect(restartDaemon(world.io, PORT, stopDaemon)).resolves.toBe(expected)
   })
 })
 
@@ -288,7 +298,13 @@ describe('forceStopDaemon', () => {
     await expect(forceStopDaemon(world.io, PORT)).resolves.toBe('not-running')
   })
 
-  it.each([{ kind: 'occupied' }, { kind: 'unresponsive' }, RUNNING] as const)(
+  it('対象のプロセスがなく git-web が応答していれば --force なしの実行を案内する例外を投げる', async () => {
+    const world = createWorld(RUNNING)
+    await expect(forceStopDaemon(world.io, PORT)).rejects.toThrow('without --force')
+    expect(world.events).toEqual([])
+  })
+
+  it.each([{ kind: 'occupied' }, { kind: 'unresponsive' }] as const)(
     '対象のプロセスがなくポートが $kind なら何も止めず例外を投げる',
     async (state) => {
       const world = createWorld(state)
