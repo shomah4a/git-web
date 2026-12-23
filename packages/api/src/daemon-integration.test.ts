@@ -13,6 +13,7 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  readlink,
   realpath,
   rm,
   stat,
@@ -37,7 +38,7 @@ const distReady =
   existsSync(resolve(projectRoot, 'packages', 'api', 'dist', 'main.js')) &&
   existsSync(resolve(projectRoot, 'packages', 'front', 'dist'))
 
-const TEST_TIMEOUT_MS = 30_000
+const TEST_TIMEOUT_MS = 60_000
 
 let baseDir: string
 let repoDir: string
@@ -116,6 +117,10 @@ async function currentInstanceId(): Promise<string | null> {
     throw new Error('unexpected health response')
   }
   return body.instanceId
+}
+
+function logPathOf(serverPort: number): string {
+  return join(baseDir, 'state', 'git-web', `server-${serverPort.toString()}.log`)
 }
 
 async function openedUrls(): Promise<ReadonlyArray<string>> {
@@ -230,14 +235,16 @@ describe.skipIf(!distReady)('bin/git-web', () => {
   )
 
   it(
-    '同時に実行してもすべて成功しサーバーは 1 つだけ残る',
+    '停止中と稼働中のどちらで同時に実行してもすべて成功しサーバーは 1 つだけ残る',
     async () => {
-      const results = await Promise.all([runGitWeb([]), runGitWeb([]), runGitWeb([])])
-      expect(results.map((result) => [result.code, result.stderr])).toEqual([
-        [0, ''],
-        [0, ''],
-        [0, ''],
-      ])
+      const results: CommandResult[] = []
+      // 1 巡目は停止中、2 巡目以降は稼働中のサーバーを奪い合う
+      for (let round = 0; round < 4; round++) {
+        results.push(
+          ...(await Promise.all([runGitWeb([]), runGitWeb([]), runGitWeb([]), runGitWeb([])])),
+        )
+      }
+      expect(results.filter((result) => result.code !== 0 || result.stderr !== '')).toEqual([])
       expect(await currentInstanceId()).not.toBeNull()
 
       expect((await runGitWeb(['--kill'])).stdout).toBe('git-web stopped\n')
@@ -266,12 +273,34 @@ describe.skipIf(!distReady)('bin/git-web', () => {
     TEST_TIMEOUT_MS,
   )
 
-  it(
-    'ログは所有者だけが読めるファイルに書き出す',
+  it.skipIf(process.platform !== 'linux')(
+    'サーバーは起動した端末のセッションから独立し / を作業ディレクトリとする',
     async () => {
       await runGitWeb([])
-      const logDir = join(baseDir, 'state', 'git-web')
-      const logPath = join(logDir, `server-${port.toString()}.log`)
+      const log = await readFile(logPathOf(port), 'utf8')
+      const pid = /\(pid (\d+)\)/.exec(log)?.[1]
+      if (pid === undefined) throw new Error(`pid not found in log: ${log}`)
+
+      expect(await readlink(`/proc/${pid}/cwd`)).toBe('/')
+      // /proc/<pid>/stat の ")" より後は state ppid pgrp session の順
+      const fields = (await readFile(`/proc/${pid}/stat`, 'utf8')).split(') ')[1]?.split(' ')
+      expect(fields?.[3]).toBe(pid)
+    },
+    TEST_TIMEOUT_MS,
+  )
+
+  it(
+    '既存のログが他のユーザーから読める権限でも所有者だけが読めるファイルに直して追記する',
+    async () => {
+      const logPath = logPathOf(port)
+      const logDir = dirname(logPath)
+      await mkdir(logDir, { recursive: true })
+      await writeFile(logPath, 'previous\n')
+      await chmod(logDir, 0o755)
+      await chmod(logPath, 0o644)
+
+      await runGitWeb([])
+      expect(await readFile(logPath, 'utf8')).toMatch(/^previous\n/)
       expect(await readFile(logPath, 'utf8')).toContain('listening on')
       expect((await stat(logPath)).mode & 0o777).toBe(0o600)
       expect((await stat(logDir)).mode & 0o777).toBe(0o700)
@@ -294,23 +323,25 @@ describe.skipIf(!distReady)('bin/git-web', () => {
         expect(result.code).toBe(1)
         expect(result.stderr).toContain('in use by another program')
       }
-      expect(requests).toEqual(['GET /api/health', 'GET /api/health'])
+      expect(new Set(requests)).toEqual(new Set(['GET /api/health']))
     },
     TEST_TIMEOUT_MS,
   )
 
   it(
-    '接続を受けても応答しないプログラムが使用中のポートでは待ち続けずエラーになる',
+    '接続を切るだけだったポートが空くと待っていた実行が成功する',
     async () => {
-      occupant = createServer((socket) => {
-        // 読み捨てる。読まないと相手の切断を検知できず、後始末の close が終わらない
-        socket.resume()
-        socket.on('error', () => undefined)
+      const received: { connections: number } = { connections: 0 }
+      const dropping = createServer((socket) => {
+        received.connections += 1
+        socket.destroy()
+        if (received.connections === 3) dropping.close()
       })
-      await listenOn(occupant, port)
-      const startedAt = performance.now()
-      expect((await runGitWeb(['--kill'])).code).toBe(1)
-      expect(performance.now() - startedAt).toBeLessThan(5_000)
+      await listenOn(dropping, port)
+
+      expect(await runGitWeb([])).toMatchObject({ code: 0, stderr: '' })
+      expect(received.connections).toBe(3)
+      expect(await currentInstanceId()).not.toBeNull()
     },
     TEST_TIMEOUT_MS,
   )

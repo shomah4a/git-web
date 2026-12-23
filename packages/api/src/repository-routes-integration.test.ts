@@ -110,7 +110,7 @@ beforeAll(async () => {
   await writeFile(join(mainDir, 'a.txt'), 'changed in main\n')
   await writeFile(join(linkedDir, 'a.txt'), 'changed in linked\n')
 
-  server = await start({ onShutdown: () => undefined })
+  server = await start({ instanceId: 'test', onShutdown: () => undefined })
 })
 
 afterAll(async () => {

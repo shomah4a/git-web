@@ -62,7 +62,7 @@ beforeAll(async () => {
   // 確認するため)
   await writeFile(join(repoDir, 'README.md'), '# test\n\nmodified in worktree\n')
 
-  server = await start({ onShutdown: () => undefined })
+  server = await start({ instanceId: 'test', onShutdown: () => undefined })
 })
 
 afterAll(async () => {

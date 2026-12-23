@@ -16,6 +16,7 @@
  */
 
 import { spawn } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import process from 'node:process'
@@ -45,7 +46,8 @@ if (!existsSync(frontDistPath)) {
  * @typedef {{ probe: unknown }} DaemonIO
  *
  * @type {{
- *   start: (options: { port: number; staticDir: string; onShutdown: () => void }) =>
+ *   start: (options: { port: number; staticDir: string; instanceId: string;
+ *     onShutdown: () => void }) =>
  *     Promise<{ url: string }>,
  *   restartDaemon: (io: DaemonIO, port: number) => Promise<void>,
  *   stopDaemon: (io: DaemonIO, port: number) => Promise<'stopped' | 'not-running'>,
@@ -54,6 +56,7 @@ if (!existsSync(frontDistPath)) {
  *   listRepositoryEnvNames: () => Promise<string[]>,
  *   resolveLogPath: (port: number) => string,
  *   buildPageUrl: (port: number, repoRoot: string) => string,
+ *   PORT_CONFLICT_EXIT_CODE: number,
  *   readPortFromEnv: (env: NodeJS.ProcessEnv) => number,
  * }}
  */
@@ -100,12 +103,7 @@ async function openRepository(port) {
   // 失敗した場合に動いているサーバーを止めないよう、再起動より先に確認する
   const repoRoot = await api.resolveRepositoryRoot(process.cwd())
 
-  try {
-    await api.restartDaemon(createDaemonIO(), port)
-  } catch (err) {
-    console.error(`log: ${api.resolveLogPath(port)}`)
-    throw err
-  }
+  await withLogPath(port, () => api.restartDaemon(createDaemonIO(), port))
 
   const url = api.buildPageUrl(port, repoRoot)
   console.log(`git-web: ${url}`)
@@ -117,7 +115,7 @@ async function openRepository(port) {
  * @param {number} port
  */
 async function kill(port) {
-  const result = await api.stopDaemon(createDaemonIO(), port)
+  const result = await withLogPath(port, () => api.stopDaemon(createDaemonIO(), port))
   console.log(
     result === 'stopped' ? 'git-web stopped' : `git-web is not running on port ${port.toString()}`,
   )
@@ -128,12 +126,40 @@ async function kill(port) {
  */
 async function serve(port) {
   // ADR 0045: graceful shutdown は行わず即時終了する。ソケットは OS が回収する
-  const server = await api.start({
-    port,
-    staticDir: frontDistPath,
-    onShutdown: () => process.exit(0),
-  })
+  let server
+  try {
+    server = await api.start({
+      port,
+      staticDir: frontDistPath,
+      instanceId: randomUUID(),
+      onShutdown: () => process.exit(0),
+    })
+  } catch (err) {
+    if (err instanceof Error && 'code' in err && err.code === 'EADDRINUSE') {
+      // 起動元が、ポートの取り合いとその他の失敗を区別できるようにする
+      console.error(`${new Date().toISOString()} ${err.message}`)
+      process.exit(api.PORT_CONFLICT_EXIT_CODE)
+    }
+    throw err
+  }
   console.log(`${new Date().toISOString()} listening on ${server.url} (pid ${process.pid})`)
+}
+
+/**
+ * 起動や停止に失敗したとき、原因を調べられるようサーバーのログの場所を表示する。
+ *
+ * @template T
+ * @param {number} port
+ * @param {() => Promise<T>} operate
+ * @returns {Promise<T>}
+ */
+async function withLogPath(port, operate) {
+  try {
+    return await operate()
+  } catch (err) {
+    console.error(`server log: ${api.resolveLogPath(port)}`)
+    throw err
+  }
 }
 
 function createDaemonIO() {

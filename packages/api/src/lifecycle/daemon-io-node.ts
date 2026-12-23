@@ -3,21 +3,33 @@
  */
 
 import { execFile, spawn } from 'node:child_process'
-import { closeSync, mkdirSync, openSync } from 'node:fs'
+import {
+  chmodSync,
+  closeSync,
+  fchmodSync,
+  fstatSync,
+  ftruncateSync,
+  mkdirSync,
+  openSync,
+} from 'node:fs'
 import { request as httpRequest } from 'node:http'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import process from 'node:process'
 import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
-import type { DaemonIO, PortState } from './daemon.js'
+import type { DaemonIO, PortState, ServerStatus } from './daemon.js'
 import { resolveStateDir } from './state-dir.js'
 
 const HOST = '127.0.0.1'
-const REQUEST_TIMEOUT_MS = 1_000
+const REQUEST_TIMEOUT_MS = 5_000
 const MAX_RESPONSE_BYTES = 64 * 1024
 const LOG_DIR_MODE = 0o700
 const LOG_FILE_MODE = 0o600
+const MAX_LOG_BYTES = 1024 * 1024
+
+/** ポートを使用できずに終了したことを示す、サーバーの終了コード */
+export const PORT_CONFLICT_EXIT_CODE = 75
 
 /** health の応答で git-web であることを示す値 */
 export const HEALTH_APP_NAME = 'git-web'
@@ -46,9 +58,7 @@ export function createNodeDaemonIO(serverArgs: ReadonlyArray<string>): DaemonIO 
     probe,
     requestShutdown,
     spawnServer: (port) => {
-      const logPath = resolveLogPath(port)
-      mkdirSync(join(logPath, '..'), { recursive: true, mode: LOG_DIR_MODE })
-      const log = openSync(logPath, 'w', LOG_FILE_MODE)
+      const log = openLog(resolveLogPath(port))
       try {
         const child = spawn(process.execPath, [...serverArgs], {
           cwd: '/',
@@ -56,15 +66,15 @@ export function createNodeDaemonIO(serverArgs: ReadonlyArray<string>): DaemonIO 
           env: { ...process.env, PORT: port.toString() },
           stdio: ['ignore', log, log],
         })
-        const status = { failed: false }
-        child.once('error', () => {
-          status.failed = true
+        const current: { status: ServerStatus } = { status: { kind: 'ok' } }
+        child.once('error', (err) => {
+          current.status = { kind: 'failed', reason: err.message }
         })
-        child.once('exit', (code) => {
-          status.failed = code !== 0
+        child.once('exit', (code, signal) => {
+          current.status = toServerStatus(code, signal)
         })
         child.unref()
-        return Promise.resolve({ hasFailed: () => status.failed })
+        return Promise.resolve({ status: () => current.status })
       } finally {
         closeSync(log)
       }
@@ -74,16 +84,43 @@ export function createNodeDaemonIO(serverArgs: ReadonlyArray<string>): DaemonIO 
   }
 }
 
-async function probe(port: number): Promise<PortState> {
-  let body: unknown
-  try {
-    const response = await send(port, 'GET', '/api/health')
-    body = JSON.parse(response.body)
-  } catch (err) {
-    // 接続の拒否だけを「空き」とする。時限切れや JSON 以外の応答は、別の
-    // プログラムが使用しているとみなす
-    return isConnectionRefused(err) ? { kind: 'free' } : { kind: 'occupied' }
+function toServerStatus(code: number | null, signal: NodeJS.Signals | null): ServerStatus {
+  if (code === 0) {
+    return { kind: 'ok' }
   }
+  if (code === PORT_CONFLICT_EXIT_CODE) {
+    return { kind: 'port-conflict' }
+  }
+  return { kind: 'failed', reason: signal ?? `exit code ${String(code)}` }
+}
+
+/**
+ * ログファイルを追記用に開く。
+ *
+ * 並行して起動したサーバーが同じファイルに書いても、互いの出力を壊さないよう
+ * 追記にする。際限なく増えないよう、上限を超えていれば空にしてから使う。
+ */
+function openLog(logPath: string): number {
+  const logDir = dirname(logPath)
+  mkdirSync(logDir, { recursive: true })
+  // 作成時の mode は既存のディレクトリやファイルには適用されないため、明示的に設定する
+  chmodSync(logDir, LOG_DIR_MODE)
+  const log = openSync(logPath, 'a', LOG_FILE_MODE)
+  fchmodSync(log, LOG_FILE_MODE)
+  if (fstatSync(log).size > MAX_LOG_BYTES) {
+    ftruncateSync(log)
+  }
+  return log
+}
+
+async function probe(port: number): Promise<PortState> {
+  let responseBody: string
+  try {
+    responseBody = (await send(port, 'GET', '/api/health')).body
+  } catch (err) {
+    return classifyRequestError(err)
+  }
+  const body = parseJson(responseBody)
   if (
     typeof body === 'object' &&
     body !== null &&
@@ -126,7 +163,7 @@ function send(
         // 接続を使い回すと、停止したサーバーへの接続が残る
         agent: false,
         headers: { origin: `http://${HOST}:${port.toString()}` },
-        // ソケットの無通信時間ではなく、応答完了までの時限とする
+        // ソケットの無通信時間ではなく、応答完了までのタイムアウトとする
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       },
       (res) => {
@@ -151,6 +188,27 @@ function send(
   })
 }
 
-function isConnectionRefused(err: unknown): boolean {
-  return err instanceof Error && 'code' in err && err.code === 'ECONNREFUSED'
+/**
+ * 接続の拒否は空き、HTTP として解釈できない応答は別のプログラム、
+ * それ以外 (切断やタイムアウト) は応答なしとみなす。
+ */
+function classifyRequestError(err: unknown): PortState {
+  const code = err instanceof Error && 'code' in err ? err.code : undefined
+  if (code === 'ECONNREFUSED') {
+    return { kind: 'free' }
+  }
+  if (typeof code === 'string' && code.startsWith('HPE_')) {
+    return { kind: 'occupied' }
+  }
+  return { kind: 'unresponsive' }
+}
+
+/** JSON として解釈できなければ null を返す */
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text)
+  } catch {
+    // git-web の応答ではないことだけが分かればよく、内容は使わない
+    return null
+  }
 }

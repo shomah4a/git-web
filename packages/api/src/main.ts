@@ -2,7 +2,6 @@
  * api パッケージのエントリ。bin/git-web から import して使う。
  */
 
-import { randomUUID } from 'node:crypto'
 import { createHealthHandler, createShutdownHandler } from './controller/daemon-controller.js'
 import { mapDomainErrorToHttpResponse } from './controller/error-mapper.js'
 import { close, createApiServer, listen } from './http/server.js'
@@ -11,6 +10,7 @@ import {
   createNodeDaemonIO,
   HEALTH_APP_NAME,
   listRepositoryEnvNames,
+  PORT_CONFLICT_EXIT_CODE,
   resolveLogPath,
 } from './lifecycle/daemon-io-node.js'
 import { buildPageUrl, readPortFromEnv, restartDaemon, stopDaemon } from './lifecycle/daemon.js'
@@ -22,6 +22,7 @@ export {
   buildPageUrl,
   createNodeDaemonIO,
   listRepositoryEnvNames,
+  PORT_CONFLICT_EXIT_CODE,
   readPortFromEnv,
   resolveLogPath,
   resolveRepositoryRoot,
@@ -43,6 +44,10 @@ export type StartOptions = {
    * 未指定の場合は静的配信を行わない。
    */
   readonly staticDir?: string
+  /**
+   * 起動ごとに異なる識別子。サーバーが入れ替わったことの確認に使う (ADR 0064)。
+   */
+  readonly instanceId: string
   /**
    * 停止を依頼されたとき、応答を送り終えた後に呼ばれる処理 (ADR 0064)。
    */
@@ -66,7 +71,7 @@ export async function start(options: StartOptions): Promise<StartedServer> {
       {
         method: 'GET',
         path: '/api/health',
-        handler: createHealthHandler(HEALTH_APP_NAME, randomUUID()),
+        handler: createHealthHandler(HEALTH_APP_NAME, options.instanceId),
       },
       {
         method: 'POST',
