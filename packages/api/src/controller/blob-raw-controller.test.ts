@@ -57,6 +57,8 @@ describe('createBlobRawHandler', () => {
     const res = await handler(req('/api/blob/raw?path=img.png&rev=HEAD'))
     expect(res.status).toBe(200)
     expect(res.headers?.['content-type']).toBe('image/png')
+    expect(res.headers?.['content-security-policy']).toBe('sandbox')
+    expect(res.headers?.['x-content-type-options']).toBe('nosniff')
     expect(Buffer.from(res.body)).toEqual(Buffer.from([0x89]))
   })
 
